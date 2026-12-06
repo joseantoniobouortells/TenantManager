@@ -432,6 +432,8 @@ public class DashboardViewModel : ViewModelBase
             .Where(c => c.PropertyId == propertyId).ToList();
         var contractIds = contracts.Select(c => c.Id).ToList();
         var allExtensions = _db.RentalContractExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
+        var propertyInvoices = _db.ExpenseInvoices.Where(i => i.PropertyId == propertyId).ToList();
+        var allCategories = _db.ExpenseCategories.ToList();
         var paidMonths = allPayments.Select(p => (p.TenantId, p.Year, p.Month)).ToHashSet();
 
         PendingPayments.Clear();
@@ -460,93 +462,27 @@ public class DashboardViewModel : ViewModelBase
             {
                 if (!paidMonths.Contains((contract.TenantId, cursor.Year, cursor.Month)))
                 {
-                    // Skip gap months where neither the base contract nor any extension covers month M
-                    if (!ContractCoverageEvaluator.HasCoverageInMonth(contract, contractExtensions, cursor.Year, cursor.Month))
+                    var charge = ExpectedChargeCalculator.CalculateForContractMonth(
+                        contract, contractExtensions, cursor.Year, cursor.Month, propertyInvoices, allCategories);
+
+                    if (charge != null)
                     {
-                        cursor = cursor.AddMonths(1);
-                        continue;
-                    }
-
-                    // Determine which contract/extension is active this month
-                    var targetDateStart = new DateTimeOffset(new DateTime(cursor.Year, cursor.Month, 1));
-                    var targetDateEnd = targetDateStart.AddMonths(1).AddDays(-1);
-
-                    var activeExtension = contractExtensions
-                        .Where(e => e.RentalContractId == contract.Id
-                            && e.StartDate <= targetDateEnd
-                            && (!e.EndDate.HasValue || e.EndDate.Value >= targetDateStart))
-                        .OrderByDescending(e => e.StartDate)
-                        .FirstOrDefault();
-
-                    decimal rent, expense;
-                    ExpensePaymentType expenseType;
-                    decimal variablePct;
-                    decimal fixedAmt;
-
-                    if (activeExtension != null)
-                    {
-                        rent = activeExtension.MonthlyRent;
-                        expenseType = activeExtension.ExpensePaymentType;
-                        fixedAmt = activeExtension.FixedExpenseAmount;
-                        variablePct = activeExtension.VariableExpensePercentage;
-                    }
-                    else
-                    {
-                        rent = contract.MonthlyRent;
-                        expenseType = contract.ExpensePaymentType;
-                        fixedAmt = contract.FixedExpenseAmount;
-                        variablePct = contract.VariableExpensePercentage;
-                    }
-
-                    bool requiresReview = false;
-                    decimal? referenceFullMonthExpense = null;
-                    int prevCoveredDays = 0;
-                    int prevTotalDays = 0;
-                    string? reviewNotice = null;
-
-                    if (expenseType == ExpensePaymentType.Fixed)
-                    {
-                        expense = fixedAmt;
-                    }
-                    else
-                    {
-                        var prevCoverage = ContractCoverageEvaluator.EvaluatePreviousMonthCoverage(
-                            contract, contractExtensions, cursor.Year, cursor.Month);
-                        prevCoveredDays = prevCoverage.CoveredDays;
-                        prevTotalDays = prevCoverage.TotalDaysInMonth;
-
-                        if (prevCoverage.Status == MonthCoverageStatus.Full)
+                        pendingList.Add(new ComputedPendingPayment
                         {
-                            expense = ComputeVariableExpenseInvoices(propertyId, variablePct, cursor.Year, cursor.Month, contract.ExpenseOverrides);
-                        }
-                        else if (prevCoverage.Status == MonthCoverageStatus.Partial)
-                        {
-                            expense = 0m;
-                            requiresReview = true;
-                            referenceFullMonthExpense = ComputeVariableExpenseInvoices(propertyId, variablePct, cursor.Year, cursor.Month, contract.ExpenseOverrides);
-                            reviewNotice = $"⚠ Revisar gastos (cobertura parcial M-1: {prevCoveredDays}/{prevTotalDays} d)";
-                        }
-                        else
-                        {
-                            expense = 0m;
-                        }
+                            TenantId = contract.TenantId,
+                            TenantName = tenantLookup.TryGetValue(contract.TenantId, out var tn) ? tn : $"(id={contract.TenantId})",
+                            Year = cursor.Year,
+                            Month = cursor.Month,
+                            ExpectedRentAmount = charge.ExpectedRentAmount,
+                            ExpectedExpenseAmount = charge.ExpectedExpenseAmount,
+                            ContractId = contract.Id,
+                            RequiresExpenseReview = charge.RequiresExpenseReview,
+                            ReferenceFullMonthExpenseAmount = charge.ReferenceFullMonthExpenseAmount,
+                            PreviousMonthCoveredDays = charge.PreviousMonthCoveredDays,
+                            PreviousMonthTotalDays = charge.PreviousMonthTotalDays,
+                            ExpenseReviewNotice = charge.ExpenseReviewNotice
+                        });
                     }
-
-                    pendingList.Add(new ComputedPendingPayment
-                    {
-                        TenantId = contract.TenantId,
-                        TenantName = tenantLookup.TryGetValue(contract.TenantId, out var tn) ? tn : $"(id={contract.TenantId})",
-                        Year = cursor.Year,
-                        Month = cursor.Month,
-                        ExpectedRentAmount = rent,
-                        ExpectedExpenseAmount = expense,
-                        ContractId = contract.Id,
-                        RequiresExpenseReview = requiresReview,
-                        ReferenceFullMonthExpenseAmount = referenceFullMonthExpense,
-                        PreviousMonthCoveredDays = prevCoveredDays,
-                        PreviousMonthTotalDays = prevTotalDays,
-                        ExpenseReviewNotice = reviewNotice
-                    });
                 }
                 cursor = cursor.AddMonths(1);
             }
@@ -769,33 +705,6 @@ public class DashboardViewModel : ViewModelBase
     }
 
     private static DateTime _lastNotificationTime = DateTime.MinValue;
-
-    /// <summary>
-    /// Computes the full-month variable expense share for the invoices of the month preceding
-    /// (<paramref name="year"/>, <paramref name="month"/>) in the given property, applying category overrides.
-    /// Contractual M-1 coverage eligibility is evaluated beforehand via <see cref="ContractCoverageEvaluator"/>.
-    /// </summary>
-    private decimal ComputeVariableExpenseInvoices(int propertyId, decimal variableExpensePercentage, int year, int month, ICollection<ContractExpensePercentageOverride>? expenseOverrides = null)
-    {
-        var expenseDate = new DateTime(year, month, 1).AddMonths(-1);
-        var expenseYear = expenseDate.Year;
-        var expenseMonth = expenseDate.Month;
-
-        var chargeableCategories = _db.ExpenseCategories.Where(c => c.IsChargeable).Select(c => c.Id).ToList();
-        var invoices = _db.ExpenseInvoices
-            .Where(i => i.Year == expenseYear && i.Month == expenseMonth && i.PropertyId == propertyId && chargeableCategories.Contains(i.CategoryId))
-            .ToList();
-
-        decimal variableExpense = 0;
-        foreach (var invoice in invoices)
-        {
-            var overridePct = expenseOverrides?.FirstOrDefault(o => o.CategoryId == invoice.CategoryId)?.Percentage;
-            var pctToApply = overridePct ?? variableExpensePercentage;
-            variableExpense += invoice.Amount * (pctToApply / 100m);
-        }
-
-        return variableExpense;
-    }
 }
 
 public class CategoryDonutItem

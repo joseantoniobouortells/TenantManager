@@ -674,6 +674,17 @@ public class ContractListViewModel : ViewModelBase
                 VariableExpensePercentage = EditExpensePaymentType == ExpensePaymentType.Variable ? EditVariableExpensePercentage : 0,
                 Notes = EditNotes?.Trim()
             };
+            if (!IsGarageContract && EditExpensePaymentType == ExpensePaymentType.Variable)
+            {
+                foreach (var ov in EditExpenseOverrides)
+                {
+                    contract.ExpenseOverrides.Add(new ContractExpensePercentageOverride
+                    {
+                        CategoryId = ov.CategoryId,
+                        Percentage = ov.Percentage
+                    });
+                }
+            }
             _db.RentalContracts.Add(contract);
         }
         else

@@ -38,7 +38,7 @@ public class SemanticQueryExecutor
         // Pre-fetch only property data using AsNoTracking (Security/Privacy boundary)
         var rooms = await _dbContext.Rooms.AsNoTracking().Where(r => r.PropertyId == propertyId).ToListAsync();
         var tenants = await _dbContext.Tenants.AsNoTracking().Where(t => t.PropertyId == propertyId).ToListAsync();
-        var contracts = await _dbContext.RentalContracts.AsNoTracking().Where(c => c.PropertyId == propertyId).ToListAsync();
+        var contracts = await _dbContext.RentalContracts.AsNoTracking().Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == propertyId).ToListAsync();
         var contractIds = contracts.Select(c => c.Id).ToList();
         var extensions = await _dbContext.RentalContractExtensions.AsNoTracking().Where(e => contractIds.Contains(e.RentalContractId)).ToListAsync();
         var payments = await _dbContext.MonthlyPayments.AsNoTracking().Where(p => p.PropertyId == propertyId).ToListAsync();
@@ -288,6 +288,12 @@ public class SemanticQueryExecutor
 
                 if (!registeredKeys.Contains((tenantName, year, month)))
                 {
+                    if (!TenantManager.Core.Services.Payments.ContractCoverageEvaluator.HasCoverageInMonth(contract, contractExtensions, year, month))
+                    {
+                        cursor = cursor.AddMonths(1);
+                        continue;
+                    }
+
                     var (rent, expense) = SemanticDomainResolver.GetRentAndExpenseForMonth(contract, contractExtensions, year, month, rooms, contracts, expenses, categories);
                     var isOverdue = new DateTime(year, month, DateTime.DaysInMonth(year, month)) < today;
 

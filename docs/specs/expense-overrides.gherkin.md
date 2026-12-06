@@ -77,4 +77,14 @@ Feature: Excepciones de Gastos por Categoría
     When se calcula la cuota del mes siguiente
     Then la cobertura de M-1 se evalúa como Full y se proponen los gastos variables habituales de M-1
 
+  Scenario: Crear un nuevo contrato Variable persiste las excepciones configuradas (Issue #6)
+    Given que estoy creando un contrato nuevo de tipo Variable con porcentaje base 33.33%
+    When añado excepciones de 50% para "Luz" y 0% para "Internet"
+    And pulso "Guardar Contrato"
+    Then ambas excepciones quedan persistidas en ContractExpensePercentageOverrides vinculadas al nuevo contrato
+    And si el contrato nuevo es de tipo Fixed o de garaje no se persiste ninguna excepción
 
+  Scenario: Paridad de cálculo centralizado entre Core, Pagos, Panel y Asistente IA (Issue #5)
+    Given que existe un contrato Variable con excepciones, valor residual en FixedExpenseAmount y facturas en M-1
+    When se consultan las cuotas pendientes en ExpectedChargeCalculator, MonthlyPaymentListViewModel, DashboardViewModel y SemanticQueryExecutor
+    Then todos devuelven exactamente el mismo importe esperado sin sumar el FixedExpenseAmount residual y respetando la cobertura de M y M-1

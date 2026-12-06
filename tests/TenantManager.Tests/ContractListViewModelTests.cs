@@ -157,4 +157,135 @@ public class ContractListViewModelTests : IDisposable
         Assert.Equal(600m, vm.Contracts[0].MonthlyRent);
         Assert.Equal(300m, vm.Contracts[1].MonthlyRent);
     }
+
+    [Fact]
+    public void SaveContract_NewVariableContractWithOverrides_PersistsOverridesIncludingZero()
+    {
+        int propId;
+        int tenantId;
+        int roomId;
+        int catUtilitiesId;
+        int catInternetId;
+
+        using (var seed = CreateContext())
+        {
+            var prop = new Property { Name = "Override Create Prop" };
+            seed.Properties.Add(prop);
+            seed.SaveChanges();
+            propId = prop.Id;
+
+            var tenant = new Tenant { PropertyId = propId, FullName = "Tenant OverrideCreate" };
+            var room = new Room { PropertyId = propId, Name = "Room OC1", BaseRent = 350m, IsActive = true };
+            var catUtilities = new ExpenseCategory { Name = "Utilities", IsChargeable = true };
+            var catInternet = new ExpenseCategory { Name = "Internet", IsChargeable = true };
+            seed.Tenants.Add(tenant);
+            seed.Rooms.Add(room);
+            seed.ExpenseCategories.AddRange(catUtilities, catInternet);
+            seed.SaveChanges();
+
+            tenantId = tenant.Id;
+            roomId = room.Id;
+            catUtilitiesId = catUtilities.Id;
+            catInternetId = catInternet.Id;
+        }
+
+        using (var vmDb = CreateContext())
+        {
+            var vm = new ContractListViewModel(vmDb);
+            vm.LoadContracts(propId);
+            vm.NewContractCommand.Execute(null);
+
+            vm.EditSelectedTenant = vm.AvailableTenants.Single(t => t.Id == tenantId);
+            vm.EditSelectedRoom = vm.AvailableRooms.Single(r => r.Id == roomId);
+            vm.EditStartDate = new DateTimeOffset(new DateTime(2026, 1, 1));
+            vm.EditEndDate = new DateTimeOffset(new DateTime(2026, 12, 31));
+            vm.EditMonthlyRent = 350m;
+            vm.EditExpensePaymentType = ExpensePaymentType.Variable;
+            vm.EditVariableExpensePercentage = 33.33m;
+
+            vm.EditExpenseOverrides.Add(new ContractExpensePercentageOverride { CategoryId = catUtilitiesId, Percentage = 50m });
+            vm.EditExpenseOverrides.Add(new ContractExpensePercentageOverride { CategoryId = catInternetId, Percentage = 0m });
+
+            vm.SaveContractCommand.Execute(null);
+        }
+
+        using var verifyDb = CreateContext();
+        var savedContract = verifyDb.RentalContracts
+            .Include(c => c.ExpenseOverrides)
+            .AsNoTracking()
+            .Single(c => c.PropertyId == propId && c.TenantId == tenantId);
+
+        Assert.Equal(2, savedContract.ExpenseOverrides.Count);
+        Assert.Contains(savedContract.ExpenseOverrides, o => o.CategoryId == catUtilitiesId && o.Percentage == 50m);
+        Assert.Contains(savedContract.ExpenseOverrides, o => o.CategoryId == catInternetId && o.Percentage == 0m);
+    }
+
+    [Fact]
+    public void SaveContract_NewFixedOrGarageContract_PersistsNoOverrides()
+    {
+        int propId;
+        int tenant1Id;
+        int tenant2Id;
+        int roomId;
+        int garageId;
+        int catId;
+
+        using (var seed = CreateContext())
+        {
+            var prop = new Property { Name = "FixedAndGarage Prop" };
+            seed.Properties.Add(prop);
+            seed.SaveChanges();
+            propId = prop.Id;
+
+            var t1 = new Tenant { PropertyId = propId, FullName = "Tenant Fixed" };
+            var t2 = new Tenant { PropertyId = propId, FullName = "Tenant Garage" };
+            var room = new Room { PropertyId = propId, Name = "Room F1", BaseRent = 300m, IsActive = true };
+            var garage = new GarageSpot { PropertyId = propId, Name = "Spot G1", BaseRent = 80m, IsActive = true };
+            var cat = new ExpenseCategory { Name = "Utilities", IsChargeable = true };
+            seed.Tenants.AddRange(t1, t2);
+            seed.Rooms.Add(room);
+            seed.GarageSpots.Add(garage);
+            seed.ExpenseCategories.Add(cat);
+            seed.SaveChanges();
+
+            tenant1Id = t1.Id;
+            tenant2Id = t2.Id;
+            roomId = room.Id;
+            garageId = garage.Id;
+            catId = cat.Id;
+        }
+
+        using (var vmDb = CreateContext())
+        {
+            var vm = new ContractListViewModel(vmDb);
+            vm.LoadContracts(propId);
+
+            // 1. Fixed contract with stray override in draft list
+            vm.NewContractCommand.Execute(null);
+            vm.EditSelectedTenant = vm.AvailableTenants.Single(t => t.Id == tenant1Id);
+            vm.EditSelectedRoom = vm.AvailableRooms.Single(r => r.Id == roomId);
+            vm.EditStartDate = new DateTimeOffset(new DateTime(2026, 1, 1));
+            vm.EditEndDate = new DateTimeOffset(new DateTime(2026, 12, 31));
+            vm.EditMonthlyRent = 300m;
+            vm.EditExpensePaymentType = ExpensePaymentType.Fixed;
+            vm.EditFixedExpenseAmount = 60m;
+            vm.EditExpenseOverrides.Add(new ContractExpensePercentageOverride { CategoryId = catId, Percentage = 50m });
+            vm.SaveContractCommand.Execute(null);
+
+            // 2. Garage contract with stray override in draft list
+            vm.NewContractCommand.Execute(null);
+            vm.IsGarageContract = true;
+            vm.EditSelectedTenant = vm.AvailableTenants.Single(t => t.Id == tenant2Id);
+            vm.EditSelectedGarageSpot = vm.AvailableGarageSpots.Single(g => g.Id == garageId);
+            vm.EditStartDate = new DateTimeOffset(new DateTime(2026, 1, 1));
+            vm.EditEndDate = new DateTimeOffset(new DateTime(2026, 12, 31));
+            vm.EditMonthlyRent = 80m;
+            vm.EditExpenseOverrides.Add(new ContractExpensePercentageOverride { CategoryId = catId, Percentage = 50m });
+            vm.SaveContractCommand.Execute(null);
+        }
+
+        using var verifyDb = CreateContext();
+        Assert.Equal(2, verifyDb.RentalContracts.AsNoTracking().Count(c => c.PropertyId == propId));
+        Assert.Empty(verifyDb.ContractExpensePercentageOverrides.AsNoTracking().ToList());
+    }
 }

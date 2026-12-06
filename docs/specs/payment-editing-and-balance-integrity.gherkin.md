@@ -59,3 +59,22 @@ Feature: Historical Payment Editing Integrity and Non-Self-Including Balance (Is
     Given another tenant with a prior debt balance of -20.00 in Property A
     When the user opens Collect Pending for a 320.00 + 55.76 month
     Then EditPaidAmount is suggested as 395.76
+
+  Scenario: New manual payment proposes rent, expenses, and non-negative suggested total without overwriting manual edits
+    Given a tenant with an active Variable 50% contract (rent 320.00) and a chargeable previous-month invoice of 111.52
+    When the user opens New Payment and selects that tenant for the current month
+    Then EditExpectedRentAmount is proposed as 320.00, EditExpectedExpenseAmount as 55.76, EditSubtotal as 375.76, and EditPaidAmount as 375.76
+    When the user manually edits EditPaidAmount to 300.00 and then changes EditExpectedExpenseAmount to 70.00
+    Then EditSubtotal updates to 390.00 and EditSuggestedPaidAmount to 390.00
+    And EditPaidAmount remains 300.00
+
+  Scenario: Excess credit never proposes a negative payable amount and explicit actions work on historical payments
+    Given a tenant with a prior credit balance of +500.00
+    When the user opens New Payment for a 320.00 month
+    Then EditSuggestedPaidAmount is 0.00 (never negative)
+    And when editing a historical payment saved with Expense 0.00 the user can invoke ProposeExpenses and ApplySuggestedPaidAmount explicitly
+
+  Scenario: Duplicate payment conflict shows a visible error instead of closing silently
+    Given a payment already exists for Tenant A in the current month
+    When the user attempts to save another New Payment for Tenant A in the same month
+    Then the form stays open and SaveErrorMessage is non-empty

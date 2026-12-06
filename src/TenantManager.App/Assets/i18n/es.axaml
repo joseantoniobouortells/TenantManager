@@ -291,4 +291,11 @@
     <system:String x:Key="NotificationPendingBody">{0} tiene pendiente el mes de {1}.</system:String>
     <system:String x:Key="NotificationActionButton">Mostrar</system:String>
     <system:String x:Key="ConfirmPartialExpenseReviewLabel">He revisado y confirmado manualmente el importe de gastos</system:String>
+    <system:String x:Key="NewPaymentTitle">Nuevo Pago</system:String>
+    <system:String x:Key="CollectPaymentTitle">Registrar Cobro</system:String>
+    <system:String x:Key="PaymentSubtotalLabel">Subtotal:</system:String>
+    <system:String x:Key="PaymentPriorBalanceLabel">Saldo previo:</system:String>
+    <system:String x:Key="PaymentSuggestedLabel">Sugerido:</system:String>
+    <system:String x:Key="ProposeExpensesButton">Proponer gastos</system:String>
+    <system:String x:Key="ApplySuggestedButton">Aplicar sugerido</system:String>
 </ResourceDictionary>
