@@ -16,6 +16,11 @@ public class ComputedPendingPayment
     public decimal ExpectedExpenseAmount { get; set; }
     public decimal TotalExpected => ExpectedRentAmount + ExpectedExpenseAmount;
     public int ContractId { get; set; }
+    public bool RequiresExpenseReview { get; set; }
+    public decimal? ReferenceFullMonthExpenseAmount { get; set; }
+    public int PreviousMonthCoveredDays { get; set; }
+    public int PreviousMonthTotalDays { get; set; }
+    public string? ExpenseReviewNotice { get; set; }
     public string MonthLabel => new DateTime(Year, Month, 1).ToString("MMMM yyyy");
     public bool IsOverdue => new DateTime(Year, Month, DateTime.DaysInMonth(Year, Month)) < DateTime.Today;
 }

@@ -290,4 +290,5 @@
     <system:String x:Key="NotificationPendingTitle">Pending Rent</system:String>
     <system:String x:Key="NotificationPendingBody">{0} has a pending payment for {1}.</system:String>
     <system:String x:Key="NotificationActionButton">Show</system:String>
+    <system:String x:Key="ConfirmPartialExpenseReviewLabel">I have manually reviewed and confirmed the expense amount</system:String>
 </ResourceDictionary>

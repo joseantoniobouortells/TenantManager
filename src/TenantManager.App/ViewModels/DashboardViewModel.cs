@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.App.ViewModels;
 
@@ -88,9 +89,13 @@ public class DashboardViewModel : ViewModelBase
     private decimal _totalPeriodExpenses;
     private decimal _periodProfit;
 
-    public DashboardViewModel()
+    public DashboardViewModel() : this(new AppDbContext())
     {
-        _db = new AppDbContext();
+    }
+
+    public DashboardViewModel(AppDbContext db)
+    {
+        _db = db;
         OccupiedRooms = new ObservableCollection<RoomOccupancyItem>();
         PendingPayments = new ObservableCollection<ComputedPendingPayment>();
         AvailableRooms = new ObservableCollection<AvailableRoomItem>();
@@ -408,24 +413,6 @@ public class DashboardViewModel : ViewModelBase
 
         var allPayments = _db.MonthlyPayments.Where(p => p.PropertyId == propertyId).ToList();
 
-        // Auto-repair: If a payment is marked as Paid but PaidAmount is 0, update it to match expected amount
-        bool dbRepaired = false;
-        foreach (var payment in allPayments.Where(p => p.Status == PaymentStatus.Paid && p.PaidAmount == 0 && p.ExpectedAmount > 0))
-        {
-            payment.PaidAmount = payment.ExpectedAmount;
-            if (payment.PaidDate == null)
-            {
-                payment.PaidDate = now;
-            }
-            _db.MonthlyPayments.Update(payment);
-            dbRepaired = true;
-        }
-        if (dbRepaired)
-        {
-            _db.SaveChanges();
-            allPayments = _db.MonthlyPayments.Where(p => p.PropertyId == propertyId).ToList();
-        }
-
         var currentMonthPayments = allPayments
             .Where(p => p.Year == currentYear && p.Month == currentMonth)
             .ToList();
@@ -473,6 +460,13 @@ public class DashboardViewModel : ViewModelBase
             {
                 if (!paidMonths.Contains((contract.TenantId, cursor.Year, cursor.Month)))
                 {
+                    // Skip gap months where neither the base contract nor any extension covers month M
+                    if (!ContractCoverageEvaluator.HasCoverageInMonth(contract, contractExtensions, cursor.Year, cursor.Month))
+                    {
+                        cursor = cursor.AddMonths(1);
+                        continue;
+                    }
+
                     // Determine which contract/extension is active this month
                     var targetDateStart = new DateTimeOffset(new DateTime(cursor.Year, cursor.Month, 1));
                     var targetDateEnd = targetDateStart.AddMonths(1).AddDays(-1);
@@ -486,22 +480,56 @@ public class DashboardViewModel : ViewModelBase
 
                     decimal rent, expense;
                     ExpensePaymentType expenseType;
+                    decimal variablePct;
+                    decimal fixedAmt;
 
                     if (activeExtension != null)
                     {
                         rent = activeExtension.MonthlyRent;
                         expenseType = activeExtension.ExpensePaymentType;
-                        expense = expenseType == ExpensePaymentType.Fixed
-                            ? activeExtension.FixedExpenseAmount
-                            : ComputeVariableExpense(propertyId, activeExtension.VariableExpensePercentage, cursor.Year, cursor.Month, activeExtension.StartDate, contract.ExpenseOverrides);
+                        fixedAmt = activeExtension.FixedExpenseAmount;
+                        variablePct = activeExtension.VariableExpensePercentage;
                     }
                     else
                     {
                         rent = contract.MonthlyRent;
                         expenseType = contract.ExpensePaymentType;
-                        expense = expenseType == ExpensePaymentType.Fixed
-                            ? contract.FixedExpenseAmount
-                            : ComputeVariableExpense(propertyId, contract.VariableExpensePercentage, cursor.Year, cursor.Month, contract.StartDate, contract.ExpenseOverrides);
+                        fixedAmt = contract.FixedExpenseAmount;
+                        variablePct = contract.VariableExpensePercentage;
+                    }
+
+                    bool requiresReview = false;
+                    decimal? referenceFullMonthExpense = null;
+                    int prevCoveredDays = 0;
+                    int prevTotalDays = 0;
+                    string? reviewNotice = null;
+
+                    if (expenseType == ExpensePaymentType.Fixed)
+                    {
+                        expense = fixedAmt;
+                    }
+                    else
+                    {
+                        var prevCoverage = ContractCoverageEvaluator.EvaluatePreviousMonthCoverage(
+                            contract, contractExtensions, cursor.Year, cursor.Month);
+                        prevCoveredDays = prevCoverage.CoveredDays;
+                        prevTotalDays = prevCoverage.TotalDaysInMonth;
+
+                        if (prevCoverage.Status == MonthCoverageStatus.Full)
+                        {
+                            expense = ComputeVariableExpenseInvoices(propertyId, variablePct, cursor.Year, cursor.Month, contract.ExpenseOverrides);
+                        }
+                        else if (prevCoverage.Status == MonthCoverageStatus.Partial)
+                        {
+                            expense = 0m;
+                            requiresReview = true;
+                            referenceFullMonthExpense = ComputeVariableExpenseInvoices(propertyId, variablePct, cursor.Year, cursor.Month, contract.ExpenseOverrides);
+                            reviewNotice = $"⚠ Revisar gastos (cobertura parcial M-1: {prevCoveredDays}/{prevTotalDays} d)";
+                        }
+                        else
+                        {
+                            expense = 0m;
+                        }
                     }
 
                     pendingList.Add(new ComputedPendingPayment
@@ -512,7 +540,12 @@ public class DashboardViewModel : ViewModelBase
                         Month = cursor.Month,
                         ExpectedRentAmount = rent,
                         ExpectedExpenseAmount = expense,
-                        ContractId = contract.Id
+                        ContractId = contract.Id,
+                        RequiresExpenseReview = requiresReview,
+                        ReferenceFullMonthExpenseAmount = referenceFullMonthExpense,
+                        PreviousMonthCoveredDays = prevCoveredDays,
+                        PreviousMonthTotalDays = prevTotalDays,
+                        ExpenseReviewNotice = reviewNotice
                     });
                 }
                 cursor = cursor.AddMonths(1);
@@ -697,7 +730,7 @@ public class DashboardViewModel : ViewModelBase
 
         Console.WriteLine($"[DASH] Refresh complete. PendingPayments={PendingPayments.Count}, TimeSinceLastNotif={(DateTime.Now - _lastNotificationTime).TotalHours:F1}h");
 
-        if (PendingPayments.Count > 0 && (DateTime.Now - _lastNotificationTime).TotalHours > 12)
+        if (Avalonia.Application.Current != null && PendingPayments.Count > 0 && (DateTime.Now - _lastNotificationTime).TotalHours > 12)
         {
             _lastNotificationTime = DateTime.Now;
             var paymentsToNotify = PendingPayments.ToList();
@@ -738,21 +771,15 @@ public class DashboardViewModel : ViewModelBase
     private static DateTime _lastNotificationTime = DateTime.MinValue;
 
     /// <summary>
-    /// Computes the variable expense share for a given property month by splitting
-    /// chargeable invoices across occupied rooms, matching the logic in MonthlyPaymentListViewModel.
+    /// Computes the full-month variable expense share for the invoices of the month preceding
+    /// (<paramref name="year"/>, <paramref name="month"/>) in the given property, applying category overrides.
+    /// Contractual M-1 coverage eligibility is evaluated beforehand via <see cref="ContractCoverageEvaluator"/>.
     /// </summary>
-    private decimal ComputeVariableExpense(int propertyId, decimal variableExpensePercentage, int year, int month, DateTimeOffset startDate, ICollection<ContractExpensePercentageOverride>? expenseOverrides = null)
+    private decimal ComputeVariableExpenseInvoices(int propertyId, decimal variableExpensePercentage, int year, int month, ICollection<ContractExpensePercentageOverride>? expenseOverrides = null)
     {
-        var targetDate = new DateTimeOffset(new DateTime(year, month, 1));
-
         var expenseDate = new DateTime(year, month, 1).AddMonths(-1);
         var expenseYear = expenseDate.Year;
         var expenseMonth = expenseDate.Month;
-
-        if (expenseYear < startDate.Year || (expenseYear == startDate.Year && expenseMonth < startDate.Month))
-        {
-            return 0m; // Target invoice month is before contract start
-        }
 
         var chargeableCategories = _db.ExpenseCategories.Where(c => c.IsChargeable).Select(c => c.Id).ToList();
         var invoices = _db.ExpenseInvoices

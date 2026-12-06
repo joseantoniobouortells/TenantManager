@@ -50,11 +50,26 @@ modelBuilder.Entity<ContractExpensePercentageOverride>()
 ```
 
 ## 4. Lógica de Cálculo de Cuotas (Capa de Vista-Modelo)
-Durante la carga de facturas imputables y el cálculo de la porción del inquilino (ej. en `ComputeExpense` y cálculos de Dashboard):
-- Por cada factura imputable del mes actual, se obtendrá su `CategoryId`.
-- Se buscará en la colección `ExpenseOverrides` del contrato si existe una entrada para dicho `CategoryId`.
-- Si existe, el porcentaje a aplicar sobre la factura será `override.Percentage`.
-- Si no existe, el porcentaje a aplicar será el `VariableExpensePercentage` por defecto del contrato.
+Durante la carga de facturas imputables y el cálculo de la porción del inquilino tanto en `MonthlyPaymentListViewModel` (Pagos) como en `DashboardViewModel` (Panel):
+- Toda consulta de `RentalContracts` usada para calcular pagos pendientes **DEBE** cargar `.Include(c => c.ExpenseOverrides)` (incluyendo `MonthlyPaymentListViewModel.ComputePendingPayments`, `GetContractForTenantMonth` y `DashboardViewModel.Refresh`), garantizando paridad exacta entre Pagos y Panel incluso tras `_db.ChangeTracker.Clear()`.
+- Solo se consideran facturas del inmueble actual (`i.PropertyId == propertyId`) pertenecientes a categorías repercutibles (`IsChargeable == true`) correspondientes al mes anterior (`M - 1`).
+- Por cada factura imputable del mes anterior, se obtendrá su `CategoryId`.
+- Se buscará en la colección `ExpenseOverrides` del contrato base si existe una entrada para dicho `CategoryId`.
+- Si existe (incluido `0%`), el porcentaje a aplicar sobre la factura será `override.Percentage`.
+- Si no existe, el porcentaje a aplicar será el `VariableExpensePercentage` del contrato o prórroga activa en el mes `M`.
+
+### 4.1. Regla de Cobertura Contractual en `M` y `M - 1` (Issue #2 — Decisión aprobada el 06-12-2026)
+Los gastos variables se cobran a mes vencido (en la mensualidad `M` se consultan las facturas repercutibles almacenadas con año/mes `M - 1`). Debe distinguirse estrictamente entre:
+- **Cobertura contractual en `M`:** determina si existe una cuota pendiente para el mes `M`. Si ni el contrato base ni ninguna prórroga cubren al menos un día de `M`, **NO** debe generarse cuota pendiente para `M` ni en Pagos ni en Panel (eliminando cuotas fantasma en meses de hueco).
+- **Cobertura contractual en `M - 1`:** evaluada mediante `ContractCoverageEvaluator` (`TenantManager.Core/Services/Payments/ContractCoverageEvaluator.cs`) contando los días naturales únicos cubiertos en `M - 1` (meses de 28, 29, 30 y 31 días, incluido el salto de año enero → diciembre) por la unión del contrato base y todas sus prórrogas (consecutivas, encadenadas o contiguas):
+  1. **Cobertura completa en `M - 1` (`Full`: todos los días de `M - 1` cubiertos):** se proponen automáticamente los gastos variables repercutibles habituales de `M - 1` (`RequiresExpenseReview = false`). Aplica a meses 2+ de contratos continuos, primera mensualidad de prórrogas consecutivas y prórrogas encadenadas sin hueco.
+  2. **Cobertura parcial en `M - 1` (`Partial`: al menos 1 día cubierto pero menos que el total de días de `M - 1`):** **NO** se trata automáticamente como mes completo ni se prorratea (ya que no se conoce el consumo diario ni la ocupación física real).
+     - En `ComputedPendingPayment`, `ExpectedExpenseAmount` queda en `0.00` (no definitivo), `RequiresExpenseReview = true`, `ReferenceFullMonthExpenseAmount` expone el importe orientativo de mes completo (si existen facturas repercutibles en `M - 1`) y `ExpenseReviewNotice` muestra un aviso visible tanto en **Pagos** como en **Panel**.
+     - Al abrir el formulario de registro de cobro (`StartRegisterPending`), se muestra un aviso visible con los días de cobertura contractual en `M - 1` y el importe orientativo de referencia, y **se bloquea el guardado (`SavePayment` / `CanSavePayment == false`) hasta que el usuario confirme explícitamente la revisión (`IsExpenseReviewConfirmed == true`)**, evitando persistir silenciosamente `0.00` o un importe completo sin revisar.
+  3. **Sin cobertura en `M - 1` (`None`: 0 días cubiertos en `M - 1`):** no se proponen gastos variables automáticamente (`ExpectedExpenseAmount = 0.00`, `RequiresExpenseReview = false`). Aplica al primer mes de una estancia nueva y a la primera mensualidad de una prórroga tras un hueco completo de uno o más meses.
+- **Limitación semántica explícita:** la cobertura contractual es solo un indicador; no prueba ocupación física efectiva ni el periodo real de consumo de la factura (`ExpenseInvoice` únicamente almacena `Year` y `Month`). Por ello se conserva siempre la edición manual.
+- **Contratos y prórrogas con gastos fijos (`ExpensePaymentType.Fixed`):** siguen aplicando `FixedExpenseAmount` desde el primer mes (`RequiresExpenseReview = false`), sin generar cuotas en meses de hueco sin cobertura en `M`.
+- **Pagos históricos ya guardados:** no se modifican ni recalculan.
 
 ## 5. Interfaz de Usuario (Avalonia)
 ### 5.1. Vista `ContractsView.axaml`
@@ -68,5 +83,16 @@ Se añadirá una sección de "Excepciones de Gastos" dentro del formulario de ed
 - Comando `RemoveExpenseOverrideCommand` que lo elimina.
 - Refactorización de `SaveContract()` para asegurar que se persiste la colección `ExpenseOverrides` asociada al contrato de forma íntegra.
 
+### 5.3. Aviso y confirmación en `PaymentsView.axaml` y `DashboardView.axaml`
+- Las tarjetas de pagos pendientes en `PaymentsView` y las filas de `DashboardView` muestran un aviso visible cuando `RequiresExpenseReview == true`.
+- En el formulario de registro de pago de `PaymentsView`, cuando `RequiresExpenseReview == true`, se muestra un banner de advertencia con una casilla de confirmación explícita (`IsExpenseReviewConfirmed`) que habilita el botón de guardar (`CanSavePayment`).
+
 ## 6. Migraciones
-El despliegue exigirá una migración `AddContractExpenseOverrides` para crear la tabla de relación. No será necesaria la migración de datos existentes, pues el sistema automáticamente operará con el porcentaje base al carecer de overrides.
+El despliegue exigirá una migración `AddContractExpenseOverrides` para crear la tabla de relación. No será necesaria la migración de datos existentes, pues el sistema automáticamente operará con el porcentaje base al carecer de overrides. La evaluación de cobertura en `M` y `M - 1` no requiere migraciones de esquema.
+
+## 7. Decisiones Pendientes (NO Aprobadas)
+1. **Cifra sugerida alternativa en cobertura parcial:** actualmente se parte de `0.00` en `EditExpectedExpenseAmount` mostrando el importe completo de `M - 1` solo como referencia informativa en el aviso y exigiendo confirmación explícita antes de guardar. Si José Antonio prefiriera pre-rellenar otro valor inicial (manteniendo la confirmación obligatoria) o validar huecos en el alta de prórrogas (`SaveExtension`), queda abierto a decisión posterior.
+2. **Fechas de consumo en facturas (`ExpenseInvoice`) y ocupación real:** el modelo actual no almacena `ConsumptionStartDate`/`ConsumptionEndDate` ni fechas de entrega de llaves; cualquier ajuste por facturas bimensuales o desfasadas sigue realizándose mediante edición manual.
+3. **Centralización y redondeo (Issue #5):** la unificación completa del cálculo de importes de gastos en `TenantManager.Core` y la política exacta de redondeo (por factura vs. por suma total) corresponden al issue #5 y no forman parte de esta entrega.
+
+
