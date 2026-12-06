@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.App.ViewModels;
 
@@ -26,13 +27,16 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private bool _isEditing;
     private bool _isRegisteringPending;
     private bool _isNewManualPayment;
+    private bool _isLoadingForm;
+    private bool _isAutoUpdatingPaidAmount;
+    private bool _isPaidAmountManuallyEdited;
     private Tenant? _editSelectedTenant;
     private decimal _editYear;
     private decimal _editMonth;
     private decimal _editExpectedRentAmount;
     private decimal _editExpectedExpenseAmount;
     private decimal _editPaidAmount;
-    private PaymentStatus _editStatus;
+    private PaymentStatus _editStatus = PaymentStatus.Paid;
     private DateTimeOffset? _editPaidDate;
     private string? _editNotes;
     private ComputedPendingPayment? _pendingBeingRegistered;
@@ -167,7 +171,27 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public decimal EditPaidAmount
     {
         get => _editPaidAmount;
-        set => SetProperty(ref _editPaidAmount, value);
+        set
+        {
+            if (SetProperty(ref _editPaidAmount, value))
+            {
+                if (!_isLoadingForm && !_isAutoUpdatingPaidAmount)
+                    _isPaidAmountManuallyEdited = true;
+            }
+        }
+    }
+
+    private void SetEditPaidAmountProgrammatically(decimal amount)
+    {
+        _isAutoUpdatingPaidAmount = true;
+        try
+        {
+            EditPaidAmount = amount;
+        }
+        finally
+        {
+            _isAutoUpdatingPaidAmount = false;
+        }
     }
 
     public PaymentStatus EditStatus
@@ -177,21 +201,28 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             if (SetProperty(ref _editStatus, value))
             {
-                decimal balance = EditSelectedTenant != null ? GetTenantBalance(EditSelectedTenant.Id) : 0m;
-                decimal expectedTotal = EditExpectedRentAmount + EditExpectedExpenseAmount;
+                if (!_isLoadingForm && _editingPayment == null && !_isPaidAmountManuallyEdited)
+                {
+                    decimal balance = EditSelectedTenant != null
+                        ? GetTenantBalance(EditSelectedTenant.Id, excludePaymentId: null)
+                        : 0m;
+                    decimal expectedTotal = EditExpectedRentAmount + EditExpectedExpenseAmount;
+                    decimal suggested = TenantBalanceCalculator.CalculateSuggestedPaidAmount(
+                        EditExpectedRentAmount, EditExpectedExpenseAmount, balance);
 
-                if (value == PaymentStatus.Paid)
-                {
-                    EditPaidAmount = expectedTotal - balance;
-                    if (EditPaidDate == null)
-                        EditPaidDate = DateTimeOffset.Now;
-                }
-                else if (value == PaymentStatus.Partial)
-                {
-                    if (EditPaidAmount == 0 || EditPaidAmount == expectedTotal)
-                        EditPaidAmount = expectedTotal - balance;
-                    if (EditPaidDate == null)
-                        EditPaidDate = DateTimeOffset.Now;
+                    if (value == PaymentStatus.Paid)
+                    {
+                        SetEditPaidAmountProgrammatically(suggested);
+                        if (EditPaidDate == null)
+                            EditPaidDate = DateTimeOffset.Now;
+                    }
+                    else if (value == PaymentStatus.Partial)
+                    {
+                        if (EditPaidAmount == 0 || EditPaidAmount == expectedTotal)
+                            SetEditPaidAmountProgrammatically(suggested);
+                        if (EditPaidDate == null)
+                            EditPaidDate = DateTimeOffset.Now;
+                    }
                 }
                 OnPropertyChanged(nameof(IsPaidAmountEnabled));
             }
@@ -393,67 +424,86 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Register pending payment ────────────────────────────────────────────
 
-    private decimal GetTenantBalance(int tenantId)
+    public decimal GetTenantBalance(int tenantId, int? excludePaymentId = null)
     {
-        var payments = _db.MonthlyPayments.Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId).ToList();
-        var totalExpected = payments.Sum(p => p.ExpectedRentAmount + p.ExpectedExpenseAmount);
-        var totalPaid = payments.Sum(p => p.PaidAmount);
-        return totalPaid - totalExpected;
+        var payments = _db.MonthlyPayments
+            .Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId)
+            .ToList();
+        return TenantBalanceCalculator.CalculateBalance(payments, tenantId, _currentPropertyId, excludePaymentId);
     }
 
     private void StartRegisterPending(ComputedPendingPayment? pending)
     {
         if (pending == null) return;
 
-        _pendingBeingRegistered = pending;
-        _editingPayment = null;
+        _isLoadingForm = true;
+        try
+        {
+            _pendingBeingRegistered = pending;
+            _editingPayment = null;
+            _isPaidAmountManuallyEdited = false;
 
-        LoadAvailableTenants(pending.TenantId);
-        EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == pending.TenantId);
-        EditYear = pending.Year;
-        EditMonth = pending.Month;
-        EditExpectedRentAmount = pending.ExpectedRentAmount;
-        EditExpectedExpenseAmount = pending.ExpectedExpenseAmount;
-        
-        decimal balance = GetTenantBalance(pending.TenantId);
-        EditPaidAmount = (pending.ExpectedRentAmount + pending.ExpectedExpenseAmount) - balance;
-        
-        _editStatus = PaymentStatus.Paid;
-        OnPropertyChanged(nameof(EditStatus));
-        OnPropertyChanged(nameof(IsPaidAmountEnabled));
-        
-        EditPaidDate = DateTimeOffset.Now;
-        EditNotes = null;
-        IsRegisteringPending = true;
-        IsNewManualPayment = false;
-        IsEditing = true;
+            LoadAvailableTenants(pending.TenantId);
+            EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == pending.TenantId);
+            EditYear = pending.Year;
+            EditMonth = pending.Month;
+            EditExpectedRentAmount = pending.ExpectedRentAmount;
+            EditExpectedExpenseAmount = pending.ExpectedExpenseAmount;
+
+            decimal balance = GetTenantBalance(pending.TenantId, excludePaymentId: null);
+            EditPaidAmount = TenantBalanceCalculator.CalculateSuggestedPaidAmount(
+                pending.ExpectedRentAmount, pending.ExpectedExpenseAmount, balance);
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = DateTimeOffset.Now;
+            EditNotes = null;
+            IsRegisteringPending = true;
+            IsNewManualPayment = false;
+            IsEditing = true;
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── New manual payment ──────────────────────────────────────────────────
 
     private void StartNewPayment()
     {
-        _pendingBeingRegistered = null;
-        _editingPayment = null;
+        _isLoadingForm = true;
+        try
+        {
+            _pendingBeingRegistered = null;
+            _editingPayment = null;
+            _isPaidAmountManuallyEdited = false;
 
-        LoadAvailableTenants(null);
-        EditSelectedTenant = null;
-        EditYear = DateTime.Today.Year;
-        EditMonth = DateTime.Today.Month;
-        EditExpectedRentAmount = 0;
-        EditExpectedExpenseAmount = 0;
-        
-        _editStatus = PaymentStatus.Paid;
-        OnPropertyChanged(nameof(EditStatus));
-        OnPropertyChanged(nameof(IsPaidAmountEnabled));
-        
-        EditPaidAmount = 0;
-        EditPaidDate = DateTimeOffset.Now;
-        EditNotes = null;
-        
-        IsRegisteringPending = false;
-        IsNewManualPayment = true;
-        IsEditing = true;
+            LoadAvailableTenants(null);
+            EditSelectedTenant = null;
+            EditYear = DateTime.Today.Year;
+            EditMonth = DateTime.Today.Month;
+            EditExpectedRentAmount = 0;
+            EditExpectedExpenseAmount = 0;
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidAmount = 0;
+            EditPaidDate = DateTimeOffset.Now;
+            EditNotes = null;
+
+            IsRegisteringPending = false;
+            IsNewManualPayment = true;
+            IsEditing = true;
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── Edit existing payment ───────────────────────────────────────────────
@@ -462,21 +512,35 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
         if (SelectedItem == null) return;
 
-        _editingPayment = SelectedItem.Payment;
-        _pendingBeingRegistered = null;
-        LoadAvailableTenants(_editingPayment.TenantId);
-        EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == _editingPayment.TenantId);
-        EditYear = _editingPayment.Year;
-        EditMonth = _editingPayment.Month;
-        EditExpectedRentAmount = _editingPayment.ExpectedRentAmount;
-        EditExpectedExpenseAmount = _editingPayment.ExpectedExpenseAmount;
-        EditPaidAmount = _editingPayment.PaidAmount;
-        EditStatus = _editingPayment.Status;
-        EditPaidDate = _editingPayment.PaidDate is DateTime pd ? new DateTimeOffset(pd) : null;
-        EditNotes = _editingPayment.Notes;
-        IsRegisteringPending = false;
-        IsNewManualPayment = false;
-        IsEditing = true;
+        _isLoadingForm = true;
+        try
+        {
+            _editingPayment = SelectedItem.Payment;
+            _pendingBeingRegistered = null;
+            _isPaidAmountManuallyEdited = false;
+
+            LoadAvailableTenants(_editingPayment.TenantId);
+            EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == _editingPayment.TenantId);
+            EditYear = _editingPayment.Year;
+            EditMonth = _editingPayment.Month;
+            EditExpectedRentAmount = _editingPayment.ExpectedRentAmount;
+            EditExpectedExpenseAmount = _editingPayment.ExpectedExpenseAmount;
+            EditPaidAmount = _editingPayment.PaidAmount;
+
+            _editStatus = _editingPayment.Status;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = _editingPayment.PaidDate is DateTime pd ? new DateTimeOffset(pd) : null;
+            EditNotes = _editingPayment.Notes;
+            IsRegisteringPending = false;
+            IsNewManualPayment = false;
+            IsEditing = true;
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── Save ────────────────────────────────────────────────────────────────
@@ -534,21 +598,34 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void CancelEdit()
     {
-        _editingPayment = null;
-        _pendingBeingRegistered = null;
-        SelectedItem = null;
-        EditSelectedTenant = null;
-        EditYear = CurrentYear;
-        EditMonth = DateTime.Today.Month;
-        EditExpectedRentAmount = 0;
-        EditExpectedExpenseAmount = 0;
-        EditPaidAmount = 0;
-        EditStatus = PaymentStatus.Paid;
-        EditPaidDate = null;
-        EditNotes = null;
-        IsEditing = false;
-        IsRegisteringPending = false;
-        IsNewManualPayment = false;
+        _isLoadingForm = true;
+        try
+        {
+            _editingPayment = null;
+            _pendingBeingRegistered = null;
+            _isPaidAmountManuallyEdited = false;
+            SelectedItem = null;
+            EditSelectedTenant = null;
+            EditYear = CurrentYear;
+            EditMonth = DateTime.Today.Month;
+            EditExpectedRentAmount = 0;
+            EditExpectedExpenseAmount = 0;
+            EditPaidAmount = 0;
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = null;
+            EditNotes = null;
+            IsEditing = false;
+            IsRegisteringPending = false;
+            IsNewManualPayment = false;
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── Delete ──────────────────────────────────────────────────────────────
