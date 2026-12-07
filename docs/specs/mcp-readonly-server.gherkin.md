@@ -51,3 +51,15 @@ Feature: Read-only local MCP server pilot for deterministic rental charge explan
     When a second LocalMcpHttpServer instance attempts to start on the same port
     Then the second instance transitions cleanly to PortInUse with a clear error message instead of throwing an unhandled crash
     And after the first instance stops cleanly, the port is released and a new start succeeds
+
+  Scenario: App-dependent MCP connection fails when app is closed, reconnects on restart without re-copying token, and revokes old token on rotation
+    Given TenantManager.App starts LocalMcpHttpServer using a persistent 0600 OS-protected pairing token
+    And a client connects through TenantManager.Mcp --bridge without ever receiving a database path
+    When TenantManager.App is open
+    Then the bridge discovers list_properties, list_tenants, and explain_charge and returns deterministic results
+    When TenantManager.App is closed
+    Then subsequent MCP calls fail cleanly indicating TenantManager is not running and access zero data
+    When TenantManager.App restarts without changing client configuration
+    Then the bridge reconnects automatically with the persistent token and returns deterministic results
+    When the user clicks Rotate Token
+    Then requests using the previous token receive HTTP 401 Unauthorized while the bridge seamlessly uses the new 0600 token

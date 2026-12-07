@@ -114,7 +114,10 @@
                             <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Settings.McpEndpointUrl}" IsReadOnly="True" VerticalAlignment="Center" Margin="0 0 0 8" IsVisible="{Binding Settings.IsMcpRunning}" />
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource McpTokenLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" IsVisible="{Binding Settings.IsMcpRunning}" />
-                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Settings.McpAccessToken}" IsReadOnly="True" VerticalAlignment="Center" IsVisible="{Binding Settings.IsMcpRunning}" />
+                            <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" IsVisible="{Binding Settings.IsMcpRunning}">
+                                <TextBox Grid.Column="0" Text="{Binding Settings.McpAccessToken}" IsReadOnly="True" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="{DynamicResource McpRotateTokenButton}" Command="{Binding Settings.RotateMcpTokenCommand}" Classes="Secondary" Margin="8 0 0 0" Padding="10 4" />
+                            </Grid>
                         </Grid>
 
                         <TextBlock Text="{DynamicResource McpPrivacyNotice}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0 4 0 0" />

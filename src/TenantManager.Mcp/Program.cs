@@ -10,11 +10,22 @@ using TenantManager.Mcp;
 
 try
 {
+    bool useBridge = args.Any(a => string.Equals(a, "--bridge", StringComparison.OrdinalIgnoreCase));
+    if (useBridge)
+    {
+        // Bridge mode NEVER opens SQLite and NEVER launches a server: it strictly proxies
+        // stdio JSON-RPC to the already-running TenantManager.App loopback MCP server.
+        int port = ParseIntArg(args, "--port") ?? LocalMcpHttpServer.DefaultPort;
+        string? tokenFile = ParseStringArg(args, "--token-file");
+        string? explicitToken = ParseStringArg(args, "--token") ?? Environment.GetEnvironmentVariable("TENANTMANAGER_MCP_TOKEN");
+        return await LocalMcpHttpBridge.RunAsync(port, tokenFile, explicitToken);
+    }
+
     var dbPath = ReadOnlyDatabaseFactory.ResolveDatabasePath(args);
     if (string.IsNullOrWhiteSpace(dbPath))
     {
         Console.Error.WriteLine(
-            "Error: Missing SQLite database path. Pass --db <path> or set the TENANTMANAGER_DB_PATH environment variable.");
+            "Error: Missing SQLite database path. Pass --db <path>, set TENANTMANAGER_DB_PATH, or use --bridge to connect to a running TenantManager instance.");
         return 1;
     }
 
@@ -23,7 +34,11 @@ try
     if (useHttp)
     {
         int port = ParseIntArg(args, "--port") ?? LocalMcpHttpServer.DefaultPort;
-        string? token = ParseStringArg(args, "--token") ?? Environment.GetEnvironmentVariable("TENANTMANAGER_MCP_TOKEN");
+        string? tokenFile = ParseStringArg(args, "--token-file");
+        string? explicitToken = ParseStringArg(args, "--token") ?? Environment.GetEnvironmentVariable("TENANTMANAGER_MCP_TOKEN");
+        string token = !string.IsNullOrWhiteSpace(explicitToken)
+            ? explicitToken.Trim()
+            : McpTokenStore.GetOrCreateToken(tokenFile);
 
         await using var server = new LocalMcpHttpServer();
         var started = await server.StartAsync(dbPath, port, token);
@@ -33,8 +48,7 @@ try
             return 1;
         }
 
-        Console.Error.WriteLine($"TenantManager.Mcp Streamable HTTP listening at {server.EndpointUrl}");
-        Console.Error.WriteLine($"Session Bearer token (in-memory only): {server.AccessToken}");
+        Console.Error.WriteLine($"TenantManager.Mcp Streamable HTTP listening at {server.EndpointUrl} (persistent OS-protected token active).");
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>

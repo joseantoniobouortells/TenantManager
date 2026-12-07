@@ -311,6 +311,7 @@
     <system:String x:Key="McpPortLabel">Local Port:</system:String>
     <system:String x:Key="McpRestartButton">Apply / Restart</system:String>
     <system:String x:Key="McpEndpointLabel">MCP Endpoint:</system:String>
-    <system:String x:Key="McpTokenLabel">Session Token:</system:String>
-    <system:String x:Key="McpPrivacyNotice">Privacy notice: the session token rotates on every restart and is never saved to disk. If you connect a client backed by an external/cloud model, data returned by MCP tools will leave your machine.</system:String>
+    <system:String x:Key="McpTokenLabel">Pairing Token:</system:String>
+    <system:String x:Key="McpRotateTokenButton">Rotate Token</system:String>
+    <system:String x:Key="McpPrivacyNotice">The server only accepts connections while TenantManager is open. The token is stored in your OS user profile with owner-only permissions (0600) and persists across restarts until you click "Rotate Token". If you connect an external/cloud model, returned tool data will leave your machine.</system:String>
 </ResourceDictionary>

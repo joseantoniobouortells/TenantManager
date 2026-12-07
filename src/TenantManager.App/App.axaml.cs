@@ -44,7 +44,10 @@ public partial class App : Application
         {
             var port = settings.McpPort is > 0 and <= 65535 ? settings.McpPort : LocalMcpHttpServer.DefaultPort;
             var explicitToken = Environment.GetEnvironmentVariable("TENANTMANAGER_MCP_TOKEN");
-            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, explicitToken));
+            var token = !string.IsNullOrWhiteSpace(explicitToken)
+                ? explicitToken.Trim()
+                : McpTokenStore.GetOrCreateToken();
+            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token));
         }
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

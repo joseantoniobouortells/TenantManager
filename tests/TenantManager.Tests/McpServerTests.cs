@@ -593,4 +593,203 @@ public class McpServerTests : IDisposable
         SqliteConnection.ClearAllPools();
         Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
     }
+
+    [Fact]
+    public void McpTokenStore_PersistsWithOwnerOnlyPermissions_RotatesAtomically_AndTryReadNeverCreatesFile()
+    {
+        var tokenPath = Path.Combine(_tempDir, "nested", "mcp-token");
+
+        // TryReadToken never creates the file or directory
+        Assert.Null(McpTokenStore.TryReadToken(tokenPath));
+        Assert.False(File.Exists(tokenPath));
+
+        // GetOrCreateToken creates and persists the token across calls
+        var first = McpTokenStore.GetOrCreateToken(tokenPath);
+        Assert.False(string.IsNullOrWhiteSpace(first));
+        Assert.True(File.Exists(tokenPath));
+        Assert.Equal(first, McpTokenStore.GetOrCreateToken(tokenPath));
+        Assert.Equal(first, McpTokenStore.TryReadToken(tokenPath));
+
+        // On macOS/Linux, permissions must be strictly owner read/write (0600)
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = File.GetUnixFileMode(tokenPath);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+        }
+
+        // RotateToken replaces the token and persists the new value
+        var rotated = McpTokenStore.RotateToken(tokenPath);
+        Assert.False(string.IsNullOrWhiteSpace(rotated));
+        Assert.NotEqual(first, rotated);
+        Assert.Equal(rotated, McpTokenStore.GetOrCreateToken(tokenPath));
+        Assert.Equal(rotated, McpTokenStore.TryReadToken(tokenPath));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = File.GetUnixFileMode(tokenPath);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+        }
+    }
+
+    [Fact]
+    public async Task LocalMcpHttpBridge_SucceedsWhileAppRunning_FailsWhenClosed_ReconnectsOnRestartWithoutCopyingToken_AndRevokesOldTokenOnRotation()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var hashBefore = ComputeSha256(fixture.DbPath);
+        var tokenPath = Path.Combine(_tempDir, "bridge-mcp-token");
+        var token1 = McpTokenStore.GetOrCreateToken(tokenPath);
+
+        // 1. Start the app-embedded local HTTP server (simulating TenantManager.App open)
+        await using var server = new LocalMcpHttpServer();
+        var started = await server.StartAsync(fixture.DbPath, port: 0, explicitAccessToken: token1);
+        Assert.True(started, server.StatusMessage);
+        var boundPort = server.BoundPort;
+        Assert.True(boundPort > 0);
+
+        // 2. Spawn the thin stdio-to-HTTP bridge (client-only: no --db, no standalone server)
+        var mcpDllPath = typeof(TenantManagerMcpTools).Assembly.Location;
+        using var bridge = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                ArgumentList = { mcpDllPath, "--bridge", "--port", boundPort.ToString(), "--token-file", tokenPath },
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        bridge.Start();
+
+        var readyLine = await bridge.StandardError.ReadLineAsync();
+        Assert.NotNull(readyLine);
+        Assert.Contains("TenantManager.Mcp bridge ready", readyLine);
+
+        // 3. While TenantManager.App is open: initialize, tools/list, and explain_charge succeed
+        await bridge.StandardInput.WriteLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"bridge-test","version":"1.0"}}}""");
+        await bridge.StandardInput.FlushAsync();
+
+        var initLine = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(initLine);
+        var initJson = JsonDocument.Parse(initLine!).RootElement;
+        Assert.Equal(1, initJson.GetProperty("id").GetInt32());
+        Assert.Equal("TenantManager.Mcp", initJson.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString());
+
+        await bridge.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        await bridge.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
+        await bridge.StandardInput.FlushAsync();
+
+        var listLine = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(listLine);
+        var toolNames = JsonDocument.Parse(listLine!).RootElement
+            .GetProperty("result").GetProperty("tools")
+            .EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString())
+            .OrderBy(n => n)
+            .ToList();
+        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+
+        string BuildExplainCall(int id) => JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id,
+            method = "tools/call",
+            @params = new
+            {
+                name = "explain_charge",
+                arguments = new
+                {
+                    propertyId = fixture.PropAId,
+                    tenantId = fixture.TenantPendingId,
+                    year = 2026,
+                    month = 12,
+                    includeCurrentRecalculation = false,
+                    language = "es"
+                }
+            }
+        });
+
+        await bridge.StandardInput.WriteLineAsync(BuildExplainCall(3));
+        await bridge.StandardInput.FlushAsync();
+
+        var callLine1 = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(callLine1);
+        var callText1 = JsonDocument.Parse(callLine1!).RootElement
+            .GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+        var charge1 = JsonDocument.Parse(callText1).RootElement;
+        Assert.True(charge1.GetProperty("ok").GetBoolean());
+        Assert.Equal(365.76m, charge1.GetProperty("recalculated").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(365.00m, charge1.GetProperty("recalculated").GetProperty("suggestedPaidAmount").GetDecimal());
+
+        // 4. Simulate closing TenantManager.App -> bridge must fail explicitly with -32001 (no data accessible)
+        await server.StopAsync();
+        Assert.Equal(McpServerStatus.Stopped, server.Status);
+
+        await bridge.StandardInput.WriteLineAsync(BuildExplainCall(4));
+        await bridge.StandardInput.FlushAsync();
+
+        var closedLine = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(closedLine);
+        var closedJson = JsonDocument.Parse(closedLine!).RootElement;
+        Assert.Equal(4, closedJson.GetProperty("id").GetInt32());
+        Assert.Equal(-32001, closedJson.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Contains("TenantManager is not running", closedJson.GetProperty("error").GetProperty("message").GetString());
+
+        // 5. Reopen TenantManager.App on the same port using the persisted token -> same bridge succeeds without reconfiguration
+        var persistedToken = McpTokenStore.GetOrCreateToken(tokenPath);
+        Assert.Equal(token1, persistedToken);
+        Assert.True(await server.StartAsync(fixture.DbPath, port: boundPort, explicitAccessToken: persistedToken), server.StatusMessage);
+
+        await bridge.StandardInput.WriteLineAsync(BuildExplainCall(5));
+        await bridge.StandardInput.FlushAsync();
+
+        var callLine2 = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(callLine2);
+        var callText2 = JsonDocument.Parse(callLine2!).RootElement
+            .GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+        var charge2 = JsonDocument.Parse(callText2).RootElement;
+        Assert.True(charge2.GetProperty("ok").GetBoolean());
+        Assert.Equal(365.76m, charge2.GetProperty("recalculated").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(365.00m, charge2.GetProperty("recalculated").GetProperty("suggestedPaidAmount").GetDecimal());
+
+        // 6. Rotate token and restart server -> old token is immediately rejected (401), while the bridge picks up the new token
+        var token2 = McpTokenStore.RotateToken(tokenPath);
+        Assert.NotEqual(token1, token2);
+        Assert.True(await server.StartAsync(fixture.DbPath, port: boundPort, explicitAccessToken: token2), server.StatusMessage);
+
+        using (var rawClient = new HttpClient())
+        {
+            using var revokedReq = new HttpRequestMessage(HttpMethod.Post, server.EndpointUrl)
+            {
+                Content = new StringContent("""{"jsonrpc":"2.0","id":99,"method":"tools/list","params":{}}""", System.Text.Encoding.UTF8, "application/json")
+            };
+            revokedReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token1);
+            using var revokedResp = await rawClient.SendAsync(revokedReq);
+            Assert.Equal(HttpStatusCode.Unauthorized, revokedResp.StatusCode);
+        }
+
+        await bridge.StandardInput.WriteLineAsync(BuildExplainCall(6));
+        await bridge.StandardInput.FlushAsync();
+
+        var callLine3 = await bridge.StandardOutput.ReadLineAsync();
+        Assert.NotNull(callLine3);
+        var callText3 = JsonDocument.Parse(callLine3!).RootElement
+            .GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+        var charge3 = JsonDocument.Parse(callText3).RootElement;
+        Assert.True(charge3.GetProperty("ok").GetBoolean());
+        Assert.Equal(365.76m, charge3.GetProperty("recalculated").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(365.00m, charge3.GetProperty("recalculated").GetProperty("suggestedPaidAmount").GetDecimal());
+
+        // 7. Close bridge stdin cleanly and confirm DB file was never modified
+        bridge.StandardInput.Close();
+        await bridge.WaitForExitAsync();
+        await server.StopAsync();
+
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
+    }
 }

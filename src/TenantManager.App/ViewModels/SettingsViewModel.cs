@@ -87,6 +87,7 @@ public class SettingsViewModel : ViewModelBase
 
     public ICommand LoadModelsCommand { get; }
     public ICommand RestartMcpServerCommand { get; }
+    public ICommand RotateMcpTokenCommand { get; }
 
     public bool IsMcpEnabled
     {
@@ -164,6 +165,7 @@ public class SettingsViewModel : ViewModelBase
         );
 
         RestartMcpServerCommand = new RelayCommand(_ => { _ = ApplyMcpServerSettingAsync(); });
+        RotateMcpTokenCommand = new RelayCommand(_ => { _ = RotateMcpTokenAsync(); });
 
         App.McpServer.StateChanged += OnMcpServerStateChanged;
     }
@@ -188,11 +190,25 @@ public class SettingsViewModel : ViewModelBase
     {
         if (IsMcpEnabled)
         {
-            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort);
+            var token = TenantManager.Mcp.McpTokenStore.GetOrCreateToken();
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, token);
         }
         else
         {
             await App.McpServer.StopAsync();
+        }
+    }
+
+    private async Task RotateMcpTokenAsync()
+    {
+        var newToken = TenantManager.Mcp.McpTokenStore.RotateToken();
+        if (IsMcpEnabled)
+        {
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, newToken);
+        }
+        else
+        {
+            OnMcpServerStateChanged();
         }
     }
 

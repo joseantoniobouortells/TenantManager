@@ -311,6 +311,7 @@
     <system:String x:Key="McpPortLabel">Puerto local:</system:String>
     <system:String x:Key="McpRestartButton">Aplicar / Reiniciar</system:String>
     <system:String x:Key="McpEndpointLabel">Endpoint MCP:</system:String>
-    <system:String x:Key="McpTokenLabel">Token de sesión:</system:String>
-    <system:String x:Key="McpPrivacyNotice">Aviso de privacidad: el token cambia en cada reinicio y no se guarda en disco. Si conectas un cliente que use un modelo externo o en la nube, los datos devueltos por las herramientas MCP saldrán de tu equipo.</system:String>
+    <system:String x:Key="McpTokenLabel">Token de enlace:</system:String>
+    <system:String x:Key="McpRotateTokenButton">Rotar token</system:String>
+    <system:String x:Key="McpPrivacyNotice">El servidor solo acepta conexiones mientras TenantManager está abierto. El token se guarda en tu perfil de usuario con permisos exclusivos del propietario (0600) y se conserva entre reinicios hasta que pulses «Rotar token». Si conectas un modelo externo o en la nube, los datos devueltos saldrán de tu equipo.</system:String>
 </ResourceDictionary>
