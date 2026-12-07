@@ -1,0 +1,404 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using TenantManager.App.Data;
+using TenantManager.App.Domain;
+using TenantManager.Mcp;
+
+namespace TenantManager.Tests;
+
+public class McpServerTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public McpServerTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "TenantManager_McpTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempDir))
+                Directory.Delete(_tempDir, recursive: true);
+        }
+        catch
+        {
+            // Ignore transient file lock cleanup issues in temp directory
+        }
+    }
+
+    private sealed record SeededFixture(
+        string DbPath,
+        int PropAId,
+        int PropBId,
+        int TenantPendingId,
+        int TenantHistoricalId,
+        int TenantPartialId,
+        int TenantOtherPropId);
+
+    private SeededFixture CreateFictitiousDatabase()
+    {
+        var dbPath = Path.Combine(_tempDir, "fictitious_" + Guid.NewGuid().ToString("N") + ".db");
+        var connStr = new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(connStr)
+            .Options;
+
+        using (var db = new AppDbContext(options))
+        {
+            db.Database.EnsureCreated();
+
+            var propA = new Property { Name = "Demo Property A", Notes = "Private Note 1" };
+            var propB = new Property { Name = "Demo Property B", Notes = "Private Note 2" };
+            db.Properties.AddRange(propA, propB);
+            db.SaveChanges();
+
+            var roomA1 = new Room { PropertyId = propA.Id, Name = "Room A1", BaseRent = 310m, IsActive = true };
+            var roomA2 = new Room { PropertyId = propA.Id, Name = "Room A2", BaseRent = 300m, IsActive = true };
+            var roomA3 = new Room { PropertyId = propA.Id, Name = "Room A3", BaseRent = 350m, IsActive = true };
+            var roomB1 = new Room { PropertyId = propB.Id, Name = "Room B1", BaseRent = 400m, IsActive = true };
+            db.Rooms.AddRange(roomA1, roomA2, roomA3, roomB1);
+            db.SaveChanges();
+
+            var tenantPending = new Tenant { PropertyId = propA.Id, FullName = "Demo Tenant Pending", Email = "demo1@example.test" };
+            var tenantHistorical = new Tenant { PropertyId = propA.Id, FullName = "Demo Tenant Historical", Email = "demo2@example.test" };
+            var tenantPartial = new Tenant { PropertyId = propA.Id, FullName = "Demo Tenant Partial", Email = "demo3@example.test" };
+            var tenantOtherProp = new Tenant { PropertyId = propB.Id, FullName = "Demo Tenant OtherProp", Email = "demo4@example.test" };
+            db.Tenants.AddRange(tenantPending, tenantHistorical, tenantPartial, tenantOtherProp);
+            db.SaveChanges();
+
+            var catElec = new ExpenseCategory { Name = "Electricity", IsChargeable = true };
+            var catNet = new ExpenseCategory { Name = "Internet", IsChargeable = true };
+            var catIbi = new ExpenseCategory { Name = "IBI", IsChargeable = false };
+            db.ExpenseCategories.AddRange(catElec, catNet, catIbi);
+            db.SaveChanges();
+
+            // 1. Tenant Pending: Variable 30% base, Internet 33.33% override, rent 310€, active Oct-Dec 2026
+            db.RentalContracts.Add(new RentalContract
+            {
+                PropertyId = propA.Id,
+                TenantId = tenantPending.Id,
+                RoomId = roomA1.Id,
+                MonthlyRent = 310m,
+                StartDate = new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero),
+                EndDate = new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero),
+                ExpensePaymentType = ExpensePaymentType.Variable,
+                VariableExpensePercentage = 30m,
+                ExpenseOverrides = new List<ContractExpensePercentageOverride>
+                {
+                    new() { CategoryId = catNet.Id, Percentage = 33.33m }
+                }
+            });
+
+            // Prior credit +0.76€ in October (375 expected, 375.76 paid) and exact November
+            db.MonthlyPayments.AddRange(
+                new MonthlyPayment
+                {
+                    PropertyId = propA.Id, TenantId = tenantPending.Id, Year = 2026, Month = 10,
+                    ExpectedRentAmount = 310m, ExpectedExpenseAmount = 65m, PaidAmount = 375.76m,
+                    Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 10, 4)
+                },
+                new MonthlyPayment
+                {
+                    PropertyId = propA.Id, TenantId = tenantPending.Id, Year = 2026, Month = 11,
+                    ExpectedRentAmount = 310m, ExpectedExpenseAmount = 0m, PaidAmount = 310m,
+                    Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 11, 4)
+                });
+
+            // 2. Tenant Historical: persisted December payment with manually confirmed 42€ expenses
+            db.RentalContracts.Add(new RentalContract
+            {
+                PropertyId = propA.Id,
+                TenantId = tenantHistorical.Id,
+                RoomId = roomA2.Id,
+                MonthlyRent = 300m,
+                StartDate = new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero),
+                EndDate = new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero),
+                ExpensePaymentType = ExpensePaymentType.Variable,
+                VariableExpensePercentage = 50m
+            });
+            db.MonthlyPayments.Add(new MonthlyPayment
+            {
+                PropertyId = propA.Id, TenantId = tenantHistorical.Id, Year = 2026, Month = 12,
+                ExpectedRentAmount = 300m, ExpectedExpenseAmount = 42m, PaidAmount = 342m,
+                Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 12, 5), Notes = "Historical manual"
+            });
+
+            // 3. Tenant Partial: enters 2026-11-16 (15/30 days covered in Nov -> Dec requires manual review)
+            db.RentalContracts.Add(new RentalContract
+            {
+                PropertyId = propA.Id,
+                TenantId = tenantPartial.Id,
+                RoomId = roomA3.Id,
+                MonthlyRent = 350m,
+                StartDate = new DateTimeOffset(2026, 11, 16, 0, 0, 0, TimeSpan.Zero),
+                EndDate = new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero),
+                ExpensePaymentType = ExpensePaymentType.Variable,
+                VariableExpensePercentage = 50m
+            });
+
+            // Operational month December 2026 invoices in Property A + November invoice (must be excluded in Dec!)
+            db.ExpenseInvoices.AddRange(
+                new ExpenseInvoice { PropertyId = propA.Id, CategoryId = catElec.Id, Year = 2026, Month = 12, Amount = 174.77m, Concept = "Electricity Dec" },
+                new ExpenseInvoice { PropertyId = propA.Id, CategoryId = catNet.Id, Year = 2026, Month = 12, Amount = 10.00m, Concept = "Internet Dec" },
+                new ExpenseInvoice { PropertyId = propA.Id, CategoryId = catIbi.Id, Year = 2026, Month = 12, Amount = 200.00m, Concept = "IBI Non-Chargeable" },
+                new ExpenseInvoice { PropertyId = propA.Id, CategoryId = catElec.Id, Year = 2026, Month = 11, Amount = 159.54m, Concept = "Electricity Nov (excluded in Dec)" },
+                // Property B invoice must never leak into Property A
+                new ExpenseInvoice { PropertyId = propB.Id, CategoryId = catElec.Id, Year = 2026, Month = 12, Amount = 999.00m, Concept = "Property B Invoice" });
+
+            db.SaveChanges();
+
+            SqliteConnection.ClearAllPools();
+
+            return new SeededFixture(
+                dbPath,
+                propA.Id,
+                propB.Id,
+                tenantPending.Id,
+                tenantHistorical.Id,
+                tenantPartial.Id,
+                tenantOtherProp.Id);
+        }
+    }
+
+    private static string ComputeSha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    [Fact]
+    public void ReadOnlyDatabaseFactory_RejectsMissingOrIncompatibleDatabase_AndBlocksAllWrites()
+    {
+        // 1. Missing file: throws FileNotFoundException and NEVER creates the file
+        var missingPath = Path.Combine(_tempDir, "does_not_exist.db");
+        Assert.Throws<FileNotFoundException>(() => new ReadOnlyDatabaseFactory(missingPath));
+        Assert.False(File.Exists(missingPath));
+
+        // 2. Empty/incompatible SQLite file: throws InvalidOperationException and does NOT migrate/create tables
+        var emptyDbPath = Path.Combine(_tempDir, "empty_incompatible.db");
+        using (var conn = new SqliteConnection($"Data Source={emptyDbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE Unrelated (Id INTEGER PRIMARY KEY);";
+            cmd.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        var emptyFactory = new ReadOnlyDatabaseFactory(emptyDbPath);
+        var ex = Assert.Throws<InvalidOperationException>(() => emptyFactory.ValidateDatabase());
+        Assert.Contains("Missing required table", ex.Message);
+
+        // 3. Valid DB opened read-only rejects INSERT/CREATE TABLE at the SQLite engine level
+        var fixture = CreateFictitiousDatabase();
+        var factory = new ReadOnlyDatabaseFactory(fixture.DbPath);
+        factory.ValidateDatabase();
+
+        var hashBefore = ComputeSha256(fixture.DbPath);
+        using (var scope = factory.OpenReadOnly())
+        {
+            using var insertCmd = scope.Connection.CreateCommand();
+            insertCmd.CommandText = "INSERT INTO Properties (Name) VALUES ('ShouldFail');";
+            Assert.Throws<SqliteException>(() => insertCmd.ExecuteNonQuery());
+
+            using var ddlCmd = scope.Connection.CreateCommand();
+            ddlCmd.CommandText = "CREATE TABLE ShouldFail (Id INTEGER);";
+            Assert.Throws<SqliteException>(() => ddlCmd.ExecuteNonQuery());
+        }
+        SqliteConnection.ClearAllPools();
+
+        Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
+    }
+
+    [Fact]
+    public void McpTools_ExplainCharge_CoversOperationalMonth_HistoricalVsOptIn_PartialCoverage_Isolation_AndValidation()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var factory = new ReadOnlyDatabaseFactory(fixture.DbPath);
+        var tools = new TenantManagerMcpTools(factory);
+
+        // 1. list_properties returns minimal fields only (no notes)
+        var propsJson = JsonDocument.Parse(tools.ListProperties()).RootElement;
+        Assert.True(propsJson.GetProperty("ok").GetBoolean());
+        Assert.Equal(2, propsJson.GetProperty("count").GetInt32());
+        Assert.False(propsJson.GetProperty("properties")[0].TryGetProperty("notes", out _));
+
+        // 2. list_tenants strictly scoped by propertyId (no email)
+        var tenantsA = JsonDocument.Parse(tools.ListTenants(fixture.PropAId)).RootElement;
+        Assert.True(tenantsA.GetProperty("ok").GetBoolean());
+        Assert.Equal(3, tenantsA.GetProperty("count").GetInt32());
+        Assert.False(tenantsA.GetProperty("tenants")[0].TryGetProperty("email", out _));
+
+        var badProp = JsonDocument.Parse(tools.ListTenants(9999)).RootElement;
+        Assert.False(badProp.GetProperty("ok").GetBoolean());
+        Assert.Equal("property_not_found", badProp.GetProperty("errorCode").GetString());
+
+        // 3. Pending December operational-month scenario (310 + 52.43 + 3.33 = 365.76; +0.76 credit -> 365.00; excludes Nov 159.54 & IBI)
+        var pendingDoc = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPendingId, 2026, 12, false, "es")).RootElement;
+        Assert.True(pendingDoc.GetProperty("ok").GetBoolean());
+        Assert.Equal("pending_proposal", pendingDoc.GetProperty("mode").GetString());
+        Assert.Equal(0.76m, pendingDoc.GetProperty("priorBalanceBeforePeriod").GetDecimal());
+        var rec = pendingDoc.GetProperty("recalculated");
+        Assert.Equal(2026, rec.GetProperty("invoiceOperationalYear").GetInt32());
+        Assert.Equal(12, rec.GetProperty("invoiceOperationalMonth").GetInt32());
+        Assert.Equal(310.00m, rec.GetProperty("expectedRentAmount").GetDecimal());
+        Assert.Equal(55.76m, rec.GetProperty("expectedExpenseAmount").GetDecimal());
+        Assert.Equal(365.76m, rec.GetProperty("subtotal").GetDecimal());
+        Assert.Equal(0.76m, rec.GetProperty("creditAppliedAmount").GetDecimal());
+        Assert.Equal(365.00m, rec.GetProperty("suggestedPaidAmount").GetDecimal());
+        Assert.Equal(2, rec.GetProperty("expenseLines").GetArrayLength());
+        Assert.Equal(1, rec.GetProperty("excludedInvoices").GetArrayLength());
+
+        // 4. Historical payment default (stored only) vs opt-in recalculation
+        var histDefault = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantHistoricalId, 2026, 12, false, "en")).RootElement;
+        Assert.True(histDefault.GetProperty("ok").GetBoolean());
+        Assert.Equal("historical_stored_only", histDefault.GetProperty("mode").GetString());
+        Assert.Equal(42.00m, histDefault.GetProperty("persistedPayment").GetProperty("expectedExpenseAmount").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, histDefault.GetProperty("recalculated").ValueKind);
+
+        var histOptIn = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantHistoricalId, 2026, 12, true, "en")).RootElement;
+        Assert.True(histOptIn.GetProperty("ok").GetBoolean());
+        Assert.Equal("historical_with_opt_in_recalculation", histOptIn.GetProperty("mode").GetString());
+        Assert.True(histOptIn.GetProperty("recalculated").GetProperty("isReferenceRecalculationForHistoricalPayment").GetBoolean());
+        Assert.Equal(92.39m, histOptIn.GetProperty("recalculated").GetProperty("expectedExpenseAmount").GetDecimal()); // 174.77*50%=87.39 + 10*50%=5.00
+
+        // 5. Partial M-1 coverage (15/30 days)
+        var partialDoc = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPartialId, 2026, 12, false, "es")).RootElement;
+        Assert.True(partialDoc.GetProperty("ok").GetBoolean());
+        Assert.True(partialDoc.GetProperty("recalculated").GetProperty("requiresExpenseReview").GetBoolean());
+        Assert.Equal(0.00m, partialDoc.GetProperty("recalculated").GetProperty("expectedExpenseAmount").GetDecimal());
+        Assert.Equal(15, partialDoc.GetProperty("recalculated").GetProperty("previousMonthCoveredDays").GetInt32());
+
+        // 6. No active contract in 2027-02
+        var noContract = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPendingId, 2027, 2, false, "es")).RootElement;
+        Assert.True(noContract.GetProperty("ok").GetBoolean());
+        Assert.Equal("no_active_contract", noContract.GetProperty("mode").GetString());
+        Assert.False(noContract.GetProperty("hasActiveContract").GetBoolean());
+
+        // 7. Cross-property isolation & parameter validation
+        var crossProp = JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantOtherPropId, 2026, 12)).RootElement;
+        Assert.False(crossProp.GetProperty("ok").GetBoolean());
+        Assert.Equal("tenant_not_in_property", crossProp.GetProperty("errorCode").GetString());
+
+        Assert.Equal("invalid_month", JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPendingId, 2026, 13)).RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("invalid_year", JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPendingId, 1999, 12)).RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("invalid_tenant_id", JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, 0, 2026, 12)).RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal("invalid_language", JsonDocument.Parse(tools.ExplainCharge(fixture.PropAId, fixture.TenantPendingId, 2026, 12, false, "fr")).RootElement.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task EndToEnd_StdioMcpServer_Initializes_DiscoversReadOnlyTools_ExecutesExplainCharge_AndNeverModifiesDatabase()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var hashBefore = ComputeSha256(fixture.DbPath);
+
+        var mcpDllPath = typeof(TenantManagerMcpTools).Assembly.Location;
+        Assert.True(File.Exists(mcpDllPath), $"Expected TenantManager.Mcp assembly at {mcpDllPath}");
+
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Name = "TenantManager.Mcp.TestClient",
+            Command = "dotnet",
+            Arguments = new[] { mcpDllPath, "--db", fixture.DbPath }
+        });
+
+        await using var client = await McpClient.CreateAsync(transport);
+
+        // 1. Discover tools and assert strictly read-only surface (no write, SQL, or shell tools)
+        var tools = await client.ListToolsAsync();
+        var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
+        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+        foreach (var tool in tools)
+        {
+            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == true, $"Tool {tool.Name} must be marked ReadOnlyHint=true");
+            Assert.True(tool.ProtocolTool.Annotations?.DestructiveHint == false, $"Tool {tool.Name} must be marked DestructiveHint=false");
+        }
+
+        // 2. Call list_properties over real stdio JSON-RPC
+        var propsResult = await client.CallToolAsync("list_properties", new Dictionary<string, object?>());
+        var propsText = Assert.IsType<TextContentBlock>(propsResult.Content[0]).Text;
+        var propsJson = JsonDocument.Parse(propsText).RootElement;
+        Assert.True(propsJson.GetProperty("ok").GetBoolean());
+        Assert.Equal(2, propsJson.GetProperty("count").GetInt32());
+
+        // 3. Call explain_charge over real stdio JSON-RPC (pending operational month December)
+        var explainResult = await client.CallToolAsync("explain_charge", new Dictionary<string, object?>
+        {
+            ["propertyId"] = fixture.PropAId,
+            ["tenantId"] = fixture.TenantPendingId,
+            ["year"] = 2026,
+            ["month"] = 12,
+            ["includeCurrentRecalculation"] = false,
+            ["language"] = "es"
+        });
+        var explainText = Assert.IsType<TextContentBlock>(explainResult.Content[0]).Text;
+        var explainJson = JsonDocument.Parse(explainText).RootElement;
+        Assert.True(explainJson.GetProperty("ok").GetBoolean());
+        Assert.Equal("pending_proposal", explainJson.GetProperty("mode").GetString());
+        Assert.Equal(365.76m, explainJson.GetProperty("recalculated").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(365.00m, explainJson.GetProperty("recalculated").GetProperty("suggestedPaidAmount").GetDecimal());
+
+        // 4. Call explain_charge on historical payment (default stored-only)
+        var histResult = await client.CallToolAsync("explain_charge", new Dictionary<string, object?>
+        {
+            ["propertyId"] = fixture.PropAId,
+            ["tenantId"] = fixture.TenantHistoricalId,
+            ["year"] = 2026,
+            ["month"] = 12
+        });
+        var histJson = JsonDocument.Parse(Assert.IsType<TextContentBlock>(histResult.Content[0]).Text).RootElement;
+        Assert.Equal("historical_stored_only", histJson.GetProperty("mode").GetString());
+        Assert.Equal(JsonValueKind.Null, histJson.GetProperty("recalculated").ValueKind);
+
+        // 5. Verify temporary SQLite DB file is byte-for-byte unchanged after full E2E session
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
+    }
+
+    [Fact]
+    public async Task EndToEnd_StdioMcpServer_FailsCleanlyOnStderrWhenDatabaseMissing_WithEmptyStdout()
+    {
+        var missingPath = Path.Combine(_tempDir, "missing_startup.db");
+        var mcpDllPath = typeof(TenantManagerMcpTools).Assembly.Location;
+
+        using var proc = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                ArgumentList = { mcpDllPath, "--db", missingPath },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        proc.Start();
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+
+        Assert.NotEqual(0, proc.ExitCode);
+        Assert.Equal(string.Empty, stdout);
+        Assert.Contains("does not exist", stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(missingPath));
+    }
+}

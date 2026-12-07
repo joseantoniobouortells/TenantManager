@@ -1,0 +1,38 @@
+Feature: Read-only local MCP server pilot for deterministic rental charge explanation (Issue #8)
+  As a property owner using compatible MCP clients or agents
+  I want to connect to a local read-only MCP server over stdio
+  So that agents can obtain deterministic rental charge explanations from TenantManager.Core without duplicating rules or risking database mutations
+
+  Scenario: Server initializes over stdio and exposes only read-only tools
+    Given a valid temporary SQLite database with fictitious property, tenant, contract, and invoice data
+    When an MCP client starts TenantManager.Mcp over stdio and completes initialization
+    Then stdout carries only valid MCP JSON-RPC frames and diagnostics go to stderr
+    And tools/list returns only list_properties, list_tenants, and explain_charge
+    And every exposed tool is marked read-only and non-destructive with no write, SQL, or shell tools
+
+  Scenario: explain_charge returns deterministic operational-month breakdown matching Core
+    Given a fictitious property with a Variable contract (310.00 rent, 30% base, Internet 33.33% override)
+    And operational-month December invoices (Electricity 174.77, Internet 10.00, non-chargeable IBI 200.00) plus a November invoice (159.54)
+    When the MCP client calls explain_charge for December
+    Then the structured response returns rent 310.00, expenses 55.76 (52.43 + 3.33), subtotal 365.76, excludes IBI and November's 159.54 invoice
+    And the formatted explanation matches ChargeExplanationFormatter exactly
+
+  Scenario: Historical payment returns stored totals by default and recalculates only on opt-in
+    Given a persisted historical MonthlyPayment for the requested tenant and period
+    When the MCP client calls explain_charge with includeCurrentRecalculation omitted or false
+    Then mode is "historical_stored_only", persistedPayment contains the stored totals, and recalculated is null
+    When the MCP client calls explain_charge with includeCurrentRecalculation true
+    Then mode is "historical_with_opt_in_recalculation" and recalculated is returned clearly separated from persistedPayment
+
+  Scenario: Validation, isolation, partial coverage, and missing data return explicit responses
+    Given invalid IDs, out-of-range year or month, a tenant from another property, partial M-1 coverage, or missing invoices/contract
+    When the MCP client calls list_tenants or explain_charge
+    Then invalid inputs and cross-property requests return explicit structured errors without guessing
+    And partial coverage, missing invoices, and missing contract surface explicit notices and epistemic boundaries
+
+  Scenario: Strict read-only enforcement and failure on missing or incompatible database
+    Given a non-existent database path or an empty incompatible SQLite file
+    When TenantManager.Mcp is started
+    Then startup fails clearly on stderr without creating, migrating, or modifying any database file
+    And any write attempt on a connection opened by ReadOnlyDatabaseFactory is rejected by SQLite
+    And the temporary SQLite database file hash remains byte-for-byte identical after an end-to-end MCP session

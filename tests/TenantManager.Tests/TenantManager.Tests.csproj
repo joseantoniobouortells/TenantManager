@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TenantManager.App\TenantManager.App.csproj" />
     <ProjectReference Include="..\..\src\TenantManager.Core\TenantManager.Core.csproj" />
+    <ProjectReference Include="..\..\src\TenantManager.Mcp\TenantManager.Mcp.csproj" />
   </ItemGroup>
 
 </Project>
