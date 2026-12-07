@@ -325,10 +325,11 @@ public class McpServerTests : IDisposable
         // 1. Discover tools and assert strictly read-only surface (no write, SQL, or shell tools)
         var tools = await client.ListToolsAsync();
         var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
-        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "save_bank_column_mapping" }, toolNames);
         foreach (var tool in tools)
         {
-            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == true, $"Tool {tool.Name} must be marked ReadOnlyHint=true");
+            bool expectedReadOnly = tool.Name != "save_bank_column_mapping";
+            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == expectedReadOnly, $"Tool {tool.Name} must have ReadOnlyHint={expectedReadOnly}");
             Assert.True(tool.ProtocolTool.Annotations?.DestructiveHint == false, $"Tool {tool.Name} must be marked DestructiveHint=false");
         }
 
@@ -473,10 +474,11 @@ public class McpServerTests : IDisposable
 
         var tools = await client.ListToolsAsync();
         var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
-        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "save_bank_column_mapping" }, toolNames);
         foreach (var tool in tools)
         {
-            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == true);
+            bool expectedReadOnly = tool.Name != "save_bank_column_mapping";
+            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == expectedReadOnly);
             Assert.True(tool.ProtocolTool.Annotations?.DestructiveHint == false);
         }
 
@@ -584,7 +586,7 @@ public class McpServerTests : IDisposable
             .Select(t => t.GetProperty("name").GetString())
             .OrderBy(n => n)
             .ToList();
-        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, names);
+        Assert.Equal(new[] { "explain_charge", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "save_bank_column_mapping" }, names);
 
         // 4. Close stdin cleanly and verify exit + DB immutability
         proc.StandardInput.Close();
@@ -691,7 +693,7 @@ public class McpServerTests : IDisposable
             .Select(t => t.GetProperty("name").GetString())
             .OrderBy(n => n)
             .ToList();
-        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "save_bank_column_mapping" }, toolNames);
 
         string BuildExplainCall(int id) => JsonSerializer.Serialize(new
         {
