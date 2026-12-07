@@ -531,4 +531,66 @@ public class McpServerTests : IDisposable
         Assert.Equal(McpServerStatus.Error, server2.Status);
         Assert.False(File.Exists(missingPath));
     }
+
+    [Fact]
+    public async Task EndToEnd_RawNdjsonStdio_EmitsReadyDiagnosticOnStderr_AndRespondsToInitializeAndToolsList()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var hashBefore = ComputeSha256(fixture.DbPath);
+        var mcpDllPath = typeof(TenantManagerMcpTools).Assembly.Location;
+
+        using var proc = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                ArgumentList = { mcpDllPath, "--db", fixture.DbPath },
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        proc.Start();
+
+        // 1. Wait for startup ready line on stderr (stdout must stay untouched for MCP frames)
+        var readyLine = await proc.StandardError.ReadLineAsync();
+        Assert.NotNull(readyLine);
+        Assert.Contains("TenantManager.Mcp stdio ready", readyLine);
+
+        // 2. Send NDJSON initialize while keeping stdin open until response is read
+        await proc.StandardInput.WriteLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"raw-ndjson-test","version":"1.0"}}}""");
+        await proc.StandardInput.FlushAsync();
+
+        var initResponse = await proc.StandardOutput.ReadLineAsync();
+        Assert.NotNull(initResponse);
+        var initJson = JsonDocument.Parse(initResponse!).RootElement;
+        Assert.Equal(1, initJson.GetProperty("id").GetInt32());
+        Assert.Equal("TenantManager.Mcp", initJson.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString());
+
+        // 3. Send notifications/initialized + tools/list
+        await proc.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        await proc.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
+        await proc.StandardInput.FlushAsync();
+
+        var listResponse = await proc.StandardOutput.ReadLineAsync();
+        Assert.NotNull(listResponse);
+        var listJson = JsonDocument.Parse(listResponse!).RootElement;
+        var names = listJson.GetProperty("result").GetProperty("tools")
+            .EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString())
+            .OrderBy(n => n)
+            .ToList();
+        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, names);
+
+        // 4. Close stdin cleanly and verify exit + DB immutability
+        proc.StandardInput.Close();
+        await proc.WaitForExitAsync();
+
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
+    }
 }

@@ -59,9 +59,14 @@ try
     var dbFactory = new ReadOnlyDatabaseFactory(dbPath);
     dbFactory.ValidateDatabase();
 
-    var builder = Host.CreateApplicationBuilder(args);
+    // Use an empty host builder (no FileSystemWatcher or appsettings.json scanning on CWD)
+    // so stdio startup is fast and resilient in restricted sandboxes.
+    var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings
+    {
+        DisableDefaults = true
+    });
 
-    // Protect stdout strictly for MCP JSON-RPC frames; route all logging to stderr.
+    // Protect stdout strictly for MCP NDJSON JSON-RPC frames; route all logging to stderr.
     builder.Logging.ClearProviders();
     builder.Logging.AddConsole(options =>
     {
@@ -83,6 +88,7 @@ try
         .WithToolsFromAssembly(typeof(TenantManagerMcpTools).Assembly);
 
     using var host = builder.Build();
+    Console.Error.WriteLine("TenantManager.Mcp stdio ready (read-only, NDJSON framing).");
     await host.RunAsync();
     return 0;
 }

@@ -50,23 +50,35 @@ dotnet run --project src/TenantManager.Mcp/TenantManager.Mcp.csproj -- --db /pat
 | `list_tenants` | `propertyId` (int > 0) | Lists `{ id, propertyId, fullName }` strictly scoped to `propertyId`. |
 | `explain_charge` | `propertyId`, `tenantId`, `year` (2000–2100), `month` (1–12), `includeCurrentRecalculation` (bool, default `false`), `language` (`"es"` or `"en"`, default `"es"`) | Returns deterministic structured JSON and formatted explanation from `ChargeExplanationService` and `ChargeExplanationFormatter`. |
 
-## 5. Client Configuration Examples (Reference Only)
+## 5. Reproducible Fictitious Database & Verified Client Setup
 > Do **not** commit personal paths, tokens, or real database paths to Git. Replace placeholders locally in your client configuration.
 
-### Codex / ChatGPT Work (`~/.codex/config.toml`) — Streamable HTTP (with TenantManager open)
-```toml
-[mcp_servers.tenantmanager_readonly]
-url = "http://127.0.0.1:5189/mcp"
-bearer_token_env_var = "TENANTMANAGER_MCP_TOKEN"
+### Step 1 — Create an isolated fictitious SQLite database (never touches your real DB)
+```bash
+python3 scripts/create-fictitious-mcp-db.py /tmp/tm_mcp_fictitious.db --force
 ```
-*(Export `TENANTMANAGER_MCP_TOKEN` with the session token shown in Settings before starting Codex, or use `stdio` below when launching against a specific DB file.)*
+Expected deterministic check for `explain_charge(propertyId=1, tenantId=1, year=2026, month=12)`:
+- Rent `310.00`, Expenses `55.76` (`52.43 + 3.33`), Subtotal `365.76`, Prior balance `+0.76`, Suggested `365.00` (Nov `159.54` & non-chargeable `IBI` excluded).
 
-### Codex / ChatGPT Work (`~/.codex/config.toml`) — `stdio`
-```toml
-[mcp_servers.tenantmanager_readonly_stdio]
-command = "dotnet"
-args = ["/ABSOLUTE/PATH/TO/TenantManager.Mcp.dll", "--db", "/ABSOLUTE/PATH/TO/fictitious.db"]
+### Step 2 — Register in Codex / ChatGPT Work (`codex-cli 0.142.2`, verified syntax)
+> **Important:** After registering a new MCP server with `codex mcp add`, you must **start a new or reloaded Codex session** for the tools to appear.
+
+**Option 1 — Streamable HTTP (while `TenantManager.App` or `TenantManager.Mcp --http` is open on `127.0.0.1:5189`):**
+```bash
+export TENANTMANAGER_MCP_TOKEN="<SESSION_TOKEN_FROM_SETTINGS_OR_STDERR>"
+codex mcp add tenantmanager_readonly --url http://127.0.0.1:5189/mcp --bearer-token-env-var TENANTMANAGER_MCP_TOKEN
 ```
+
+**Option 2 — Direct `stdio` (spawns `TenantManager.Mcp` on demand; works even if `127.0.0.1` HTTP is not running):**
+```bash
+codex mcp add tenantmanager_readonly_stdio -- dotnet /ABSOLUTE/PATH/TO/src/TenantManager.Mcp/bin/Debug/net10.0/TenantManager.Mcp.dll --db /tmp/tm_mcp_fictitious.db
+```
+
+### Protocol Notes (`stdio` Troubleshooting)
+- `TenantManager.Mcp` uses **newline-delimited JSON (NDJSON)** per the MCP `stdio` specification (`2024-11-05` / `2025-03-26`), **not** LSP `Content-Length` headers.
+- On startup, it emits `TenantManager.Mcp stdio ready (read-only, NDJSON framing).` to `stderr` while keeping `stdout` strictly for JSON-RPC frames.
+- Clients/scripts must keep `stdin` open until responses are read; piping a single line with immediate EOF (`printf ... | dotnet ...`) closes `stdin` before the server flushes the response.
+- In restricted sandboxes where `127.0.0.1` loopback sockets are blocked, `dotnet test` (`vstest` IPC) and Streamable HTTP may be blocked; use `stdio` transport or run in an environment that permits local loopback connections.
 
 ### Generic JSON MCP Client (`stdio` — e.g., LM Studio / Claude Desktop if supported)
 ```json
