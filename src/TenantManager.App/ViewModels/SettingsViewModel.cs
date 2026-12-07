@@ -181,9 +181,20 @@ public class SettingsViewModel : ViewModelBase
         }
 
         if (Application.Current != null)
-            Avalonia.Threading.Dispatcher.UIThread.Post(Notify);
+        {
+            try
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(Notify);
+            }
+            catch
+            {
+                // Ignore UI dispatch errors if the application is shutting down
+            }
+        }
         else
+        {
             Notify();
+        }
     }
 
     private async Task ApplyMcpServerSettingAsync()

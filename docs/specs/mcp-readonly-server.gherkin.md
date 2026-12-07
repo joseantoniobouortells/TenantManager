@@ -63,3 +63,10 @@ Feature: Read-only local MCP server pilot for deterministic rental charge explan
     Then the bridge reconnects automatically with the persistent token and returns deterministic results
     When the user clicks Rotate Token
     Then requests using the previous token receive HTTP 401 Unauthorized while the bridge seamlessly uses the new 0600 token
+
+  Scenario: Closing TenantManager never deadlocks the UI thread and releases the port even with an active client or startup race
+    Given LocalMcpHttpServer is running inside TenantManager.App with an active keep-alive or --bridge client
+    When the desktop UI thread initiates application shutdown on a single-threaded SynchronizationContext
+    Then ShutdownAsync completes promptly without deadlocking the UI thread
+    And the loopback TCP port is released immediately so subsequent --bridge queries fail with -32001
+    And any concurrent or late StartAsync call during shutdown is cancelled and never binds the port

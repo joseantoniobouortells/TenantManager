@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 
@@ -30,7 +31,7 @@ public enum McpServerStatus
 
 /// <summary>
 /// Loopback-only (127.0.0.1) Streamable HTTP MCP server host with strict read-only SQLite access,
-/// per-session Bearer token authentication, and Host/Origin CSRF & DNS-rebinding protection.
+/// persistent/explicit Bearer token authentication, and Host/Origin CSRF & DNS-rebinding protection.
 /// Reusable both inside TenantManager.App and via standalone TenantManager.Mcp --http.
 /// </summary>
 public sealed class LocalMcpHttpServer : IAsyncDisposable
@@ -38,8 +39,14 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
     public const int DefaultPort = 5189;
     public const string McpPath = "/mcp";
 
+    private static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DefaultDisposeTimeout = TimeSpan.FromSeconds(1);
+
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly object _startCancelLock = new();
+    private CancellationTokenSource? _activeStartCts;
     private WebApplication? _app;
+    private volatile bool _isShuttingDown;
 
     public McpServerStatus Status { get; private set; } = McpServerStatus.Stopped;
     public int BoundPort { get; private set; }
@@ -66,10 +73,42 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
         string? explicitAccessToken = null,
         CancellationToken cancellationToken = default)
     {
-        await _lifecycleLock.WaitAsync(cancellationToken);
+        if (_isShuttingDown || cancellationToken.IsCancellationRequested)
+            return false;
+
+        CancellationTokenSource linkedStartCts;
+        lock (_startCancelLock)
+        {
+            if (_isShuttingDown)
+                return false;
+
+            _activeStartCts?.Cancel();
+            _activeStartCts?.Dispose();
+            _activeStartCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedStartCts = _activeStartCts;
+        }
+
+        var startToken = linkedStartCts.Token;
+
         try
         {
-            await StopInternalAsync();
+            await _lifecycleLock.WaitAsync(startToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (_isShuttingDown || startToken.IsCancellationRequested)
+            {
+                await StopInternalAsync(DefaultStopTimeout).ConfigureAwait(false);
+                SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
+                return false;
+            }
+
+            await StopInternalAsync(DefaultStopTimeout).ConfigureAwait(false);
 
             if (port < 0 || port > 65535)
             {
@@ -91,6 +130,12 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 return false;
             }
 
+            if (_isShuttingDown || startToken.IsCancellationRequested)
+            {
+                SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
+                return false;
+            }
+
             var token = string.IsNullOrWhiteSpace(explicitAccessToken)
                 ? GenerateAccessToken()
                 : explicitAccessToken.Trim();
@@ -100,6 +145,9 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             builder.Logging.ClearProviders();
             builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
             builder.Logging.SetMinimumLevel(LogLevel.Warning);
+
+            // Prevent embedded Kestrel host from hooking process-wide SIGINT/SIGTERM/ProcessExit handlers.
+            builder.Services.AddSingleton<IHostLifetime, NoOpHostLifetime>();
 
             builder.WebHost.ConfigureKestrel(kestrel =>
             {
@@ -132,7 +180,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 if (context.Request.Headers.ContainsKey("Origin"))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await context.Response.WriteAsync("Cross-origin browser requests are not permitted.");
+                    await context.Response.WriteAsync("Cross-origin browser requests are not permitted.").ConfigureAwait(false);
                     return;
                 }
 
@@ -142,7 +190,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                     !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await context.Response.WriteAsync("Untrusted Host header.");
+                    await context.Response.WriteAsync("Untrusted Host header.").ConfigureAwait(false);
                     return;
                 }
 
@@ -152,7 +200,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     context.Response.Headers.WWWAuthenticate = "Bearer";
-                    await context.Response.WriteAsync("Missing Bearer token.");
+                    await context.Response.WriteAsync("Missing Bearer token.").ConfigureAwait(false);
                     return;
                 }
 
@@ -163,22 +211,28 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     context.Response.Headers.WWWAuthenticate = "Bearer";
-                    await context.Response.WriteAsync("Invalid Bearer token.");
+                    await context.Response.WriteAsync("Invalid Bearer token.").ConfigureAwait(false);
                     return;
                 }
 
-                await next();
+                await next().ConfigureAwait(false);
             });
 
             app.MapMcp(McpPath);
 
             try
             {
-                await app.StartAsync(cancellationToken);
+                await app.StartAsync(startToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await DisposeAppBoundedAsync(app, DefaultDisposeTimeout).ConfigureAwait(false);
+                SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
+                return false;
             }
             catch (Exception ex) when (IsAddressInUseException(ex))
             {
-                await app.DisposeAsync();
+                await DisposeAppBoundedAsync(app, DefaultDisposeTimeout).ConfigureAwait(false);
                 SetState(
                     McpServerStatus.PortInUse,
                     0,
@@ -188,8 +242,16 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                await app.DisposeAsync();
+                await DisposeAppBoundedAsync(app, DefaultDisposeTimeout).ConfigureAwait(false);
                 SetState(McpServerStatus.Error, 0, string.Empty, $"Failed to start MCP HTTP server: {ex.Message}");
+                return false;
+            }
+
+            // Re-check shutdown after Kestrel start in case ShutdownAsync raced while binding.
+            if (_isShuttingDown || startToken.IsCancellationRequested)
+            {
+                await StopAndDisposeAppBoundedAsync(app, DefaultStopTimeout).ConfigureAwait(false);
+                SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
                 return false;
             }
 
@@ -210,10 +272,12 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        await _lifecycleLock.WaitAsync(cancellationToken);
+        CancelActiveStart();
+
+        await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await StopInternalAsync();
+            await StopInternalAsync(DefaultStopTimeout).ConfigureAwait(false);
             SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
         }
         finally
@@ -222,25 +286,111 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
         }
     }
 
-    private async Task StopInternalAsync()
+    /// <summary>
+    /// Permanent, bounded, non-deadlocking shutdown intended for desktop application exit.
+    /// Prevents any late/raced StartAsync call from binding after exit begins, cancels any
+    /// in-progress startup, stops Kestrel with a strict timeout, and releases the TCP port.
+    /// </summary>
+    public async Task ShutdownAsync(TimeSpan? timeout = null)
     {
-        if (_app != null)
+        _isShuttingDown = true;
+        CancelActiveStart();
+
+        var totalBudget = timeout ?? TimeSpan.FromSeconds(2);
+        var lockAcquired = false;
+        try
         {
-            var appToStop = _app;
-            _app = null;
+            lockAcquired = await _lifecycleLock.WaitAsync(totalBudget).ConfigureAwait(false);
+            if (!lockAcquired)
+            {
+                // Fallback: if another call is stalled, stop the current Kestrel instance directly.
+                var fallbackApp = Interlocked.Exchange(ref _app, null);
+                if (fallbackApp != null)
+                {
+                    await StopAndDisposeAppBoundedAsync(fallbackApp, TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                }
+                SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
+                return;
+            }
+
+            await StopInternalAsync(totalBudget).ConfigureAwait(false);
+            SetState(McpServerStatus.Stopped, 0, string.Empty, "Stopped");
+        }
+        catch
+        {
+            // Shutdown must never throw or hang the host process.
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                _lifecycleLock.Release();
+            }
+        }
+    }
+
+    private void CancelActiveStart()
+    {
+        lock (_startCancelLock)
+        {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await appToStop.StopAsync(cts.Token);
+                _activeStartCts?.Cancel();
             }
             catch
             {
-                // Best-effort graceful shutdown
+                // Ignore if already disposed
             }
-            finally
+        }
+    }
+
+    private async Task StopInternalAsync(TimeSpan gracefulTimeout)
+    {
+        var appToStop = Interlocked.Exchange(ref _app, null);
+        if (appToStop != null)
+        {
+            await StopAndDisposeAppBoundedAsync(appToStop, gracefulTimeout).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task StopAndDisposeAppBoundedAsync(WebApplication appToStop, TimeSpan gracefulTimeout)
+    {
+        try
+        {
+            // Signal ApplicationStopping so in-flight requests/streams abort promptly.
+            try
             {
-                await appToStop.DisposeAsync();
+                appToStop.Lifetime.StopApplication();
             }
+            catch
+            {
+                // Ignore if lifetime is already stopped
+            }
+
+            using var cts = new CancellationTokenSource(gracefulTimeout);
+            var stopTask = appToStop.StopAsync(cts.Token);
+            await Task.WhenAny(stopTask, Task.Delay(gracefulTimeout + TimeSpan.FromMilliseconds(250))).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort bounded graceful shutdown
+        }
+        finally
+        {
+            await DisposeAppBoundedAsync(appToStop, DefaultDisposeTimeout).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task DisposeAppBoundedAsync(WebApplication appToDispose, TimeSpan timeout)
+    {
+        try
+        {
+            var disposeTask = appToDispose.DisposeAsync().AsTask();
+            await Task.WhenAny(disposeTask, Task.Delay(timeout)).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort bounded disposal
         }
     }
 
@@ -283,12 +433,30 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
         BoundPort = boundPort;
         AccessToken = token;
         StatusMessage = message;
-        StateChanged?.Invoke();
+        try
+        {
+            StateChanged?.Invoke();
+        }
+        catch
+        {
+            // Never let a UI subscriber error break lifecycle transitions or shutdown
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync();
+        await ShutdownAsync().ConfigureAwait(false);
+        lock (_startCancelLock)
+        {
+            _activeStartCts?.Dispose();
+            _activeStartCts = null;
+        }
         _lifecycleLock.Dispose();
+    }
+
+    private sealed class NoOpHostLifetime : IHostLifetime
+    {
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

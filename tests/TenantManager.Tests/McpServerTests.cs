@@ -792,4 +792,142 @@ public class McpServerTests : IDisposable
         SqliteConnection.ClearAllPools();
         Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
     }
+
+    [Fact]
+    public async Task LocalMcpHttpServer_StopAndShutdown_DoNotDeadlockOnSingleThreadedSynchronizationContext()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var token = McpTokenStore.GetOrCreateToken(Path.Combine(_tempDir, "syncctx-token"));
+
+        await using var server = new LocalMcpHttpServer();
+        Assert.True(await server.StartAsync(fixture.DbPath, port: 0, explicitAccessToken: token), server.StatusMessage);
+        var boundPort = server.BoundPort;
+
+        // Simulate a UI thread with a single-threaded SynchronizationContext that is blocked
+        // waiting synchronously on StopAsync().GetAwaiter().GetResult() (exact Avalonia desktop.Exit pattern).
+        var stopCompleted = Task.Run(() =>
+        {
+            var prev = SynchronizationContext.Current;
+            var blockingCtx = new NonPumpingSingleThreadSyncContext();
+            SynchronizationContext.SetSynchronizationContext(blockingCtx);
+            try
+            {
+                server.StopAsync().GetAwaiter().GetResult();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(prev);
+            }
+        });
+
+        var finishedInTime = await Task.WhenAny(stopCompleted, Task.Delay(TimeSpan.FromSeconds(4))) == stopCompleted;
+        Assert.True(finishedInTime, "StopAsync().GetAwaiter().GetResult() deadlocked on a single-threaded SynchronizationContext!");
+        await stopCompleted;
+        Assert.Equal(McpServerStatus.Stopped, server.Status);
+
+        // Restart on the same port to confirm the socket was cleanly released, then verify ShutdownAsync similarly.
+        Assert.True(await server.StartAsync(fixture.DbPath, port: boundPort, explicitAccessToken: token), server.StatusMessage);
+
+        var shutdownCompleted = Task.Run(() =>
+        {
+            var prev = SynchronizationContext.Current;
+            var blockingCtx = new NonPumpingSingleThreadSyncContext();
+            SynchronizationContext.SetSynchronizationContext(blockingCtx);
+            try
+            {
+                server.ShutdownAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(prev);
+            }
+        });
+
+        var shutdownInTime = await Task.WhenAny(shutdownCompleted, Task.Delay(TimeSpan.FromSeconds(4))) == shutdownCompleted;
+        Assert.True(shutdownInTime, "ShutdownAsync().GetAwaiter().GetResult() deadlocked on a single-threaded SynchronizationContext!");
+        await shutdownCompleted;
+        Assert.Equal(McpServerStatus.Stopped, server.Status);
+
+        // Port must be immediately reusable by a new instance
+        await using var replacement = new LocalMcpHttpServer();
+        Assert.True(await replacement.StartAsync(fixture.DbPath, port: boundPort, explicitAccessToken: token), replacement.StatusMessage);
+        await replacement.ShutdownAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task LocalMcpHttpServer_ShutdownAsync_HandlesKeepAliveClient_StartupRace_AndPreventsLateBind()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var token = McpTokenStore.GetOrCreateToken(Path.Combine(_tempDir, "race-token"));
+
+        // 1. Idempotent shutdown when never started (MCP disabled)
+        await using (var disabledServer = new LocalMcpHttpServer())
+        {
+            await disabledServer.ShutdownAsync(TimeSpan.FromSeconds(1));
+            await disabledServer.ShutdownAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal(McpServerStatus.Stopped, disabledServer.Status);
+            // Late StartAsync after ShutdownAsync must be rejected and never bind
+            Assert.False(await disabledServer.StartAsync(fixture.DbPath, port: 0, explicitAccessToken: token));
+            Assert.Equal(McpServerStatus.Stopped, disabledServer.Status);
+        }
+
+        // 2. Active HTTP keep-alive client connected -> ShutdownAsync finishes promptly and releases port
+        int port;
+        await using (var server = new LocalMcpHttpServer())
+        {
+            Assert.True(await server.StartAsync(fixture.DbPath, port: 0, explicitAccessToken: token), server.StatusMessage);
+            port = server.BoundPort;
+
+            using var keepAliveClient = new HttpClient();
+            keepAliveClient.DefaultRequestHeaders.ConnectionClose = false;
+            using var req = new HttpRequestMessage(HttpMethod.Post, server.EndpointUrl)
+            {
+                Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""", Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+            using var resp = await keepAliveClient.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+            var sw = Stopwatch.StartNew();
+            await server.ShutdownAsync(TimeSpan.FromSeconds(2));
+            sw.Stop();
+
+            Assert.Equal(McpServerStatus.Stopped, server.Status);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"ShutdownAsync took too long with keep-alive client: {sw.Elapsed}");
+        }
+
+        // 3. Startup/shutdown race: concurrent StartAsync + immediate ShutdownAsync leaves server stopped and port free
+        await using (var racingServer = new LocalMcpHttpServer())
+        {
+            var startTask = Task.Run(() => racingServer.StartAsync(fixture.DbPath, port: port, explicitAccessToken: token));
+            var shutdownTask = Task.Run(() => racingServer.ShutdownAsync(TimeSpan.FromSeconds(2)));
+            await Task.WhenAll(startTask, shutdownTask);
+
+            Assert.Equal(McpServerStatus.Stopped, racingServer.Status);
+        }
+
+        // Confirm port is free after race
+        await using var verifyServer = new LocalMcpHttpServer();
+        Assert.True(await verifyServer.StartAsync(fixture.DbPath, port: port, explicitAccessToken: token), verifyServer.StatusMessage);
+        await verifyServer.ShutdownAsync(TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>
+    /// Simulates a blocked UI-thread SynchronizationContext: any continuation posted back to it
+    /// will never run while the thread is synchronously blocked, reliably exposing sync-over-async deadlocks.
+    /// </summary>
+    private sealed class NonPumpingSingleThreadSyncContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            // Intentionally never pumps while the calling thread is blocked.
+        }
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            throw new InvalidOperationException("Synchronous send to blocked UI SynchronizationContext.");
+        }
+    }
 }
