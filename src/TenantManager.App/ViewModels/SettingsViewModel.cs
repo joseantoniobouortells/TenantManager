@@ -54,6 +54,8 @@ public class SettingsViewModel : ViewModelBase
     private string? _selectedAiModel;
     private bool _isLoadingModels;
     private string _modelsStatusMessage = "";
+    private bool _isMcpEnabled = true;
+    private int _mcpPort = 5189;
 
     public ObservableCollection<string> AvailableModels { get; } = new();
 
@@ -84,6 +86,38 @@ public class SettingsViewModel : ViewModelBase
     }
 
     public ICommand LoadModelsCommand { get; }
+    public ICommand RestartMcpServerCommand { get; }
+
+    public bool IsMcpEnabled
+    {
+        get => _isMcpEnabled;
+        set
+        {
+            if (SetProperty(ref _isMcpEnabled, value))
+            {
+                SaveCurrentSettings();
+                _ = ApplyMcpServerSettingAsync();
+            }
+        }
+    }
+
+    public decimal McpPort
+    {
+        get => _mcpPort;
+        set
+        {
+            int intVal = (int)value;
+            if (intVal is >= 1024 and <= 65535 && SetProperty(ref _mcpPort, intVal))
+            {
+                SaveCurrentSettings();
+            }
+        }
+    }
+
+    public string McpStatusText => App.McpServer.StatusMessage;
+    public string McpEndpointUrl => App.McpServer.EndpointUrl;
+    public string McpAccessToken => App.McpServer.AccessToken;
+    public bool IsMcpRunning => App.McpServer.Status == TenantManager.Mcp.McpServerStatus.Running;
 
     public SettingsViewModel()
     {
@@ -120,10 +154,46 @@ public class SettingsViewModel : ViewModelBase
         _aiModelName = settings.AiModelName;
         _selectedAiModel = settings.AiModelName;
 
+        // 4. Initialize Local MCP Settings
+        _isMcpEnabled = settings.IsMcpEnabled;
+        _mcpPort = settings.McpPort is >= 1024 and <= 65535 ? settings.McpPort : TenantManager.Mcp.LocalMcpHttpServer.DefaultPort;
+
         LoadModelsCommand = new RelayCommand(
             _ => { _ = LoadModelsAsync(); },
             _ => !IsLoadingModels && IsAiEnabled && !string.IsNullOrWhiteSpace(AiEndpoint)
         );
+
+        RestartMcpServerCommand = new RelayCommand(_ => { _ = ApplyMcpServerSettingAsync(); });
+
+        App.McpServer.StateChanged += OnMcpServerStateChanged;
+    }
+
+    private void OnMcpServerStateChanged()
+    {
+        void Notify()
+        {
+            OnPropertyChanged(nameof(McpStatusText));
+            OnPropertyChanged(nameof(McpEndpointUrl));
+            OnPropertyChanged(nameof(McpAccessToken));
+            OnPropertyChanged(nameof(IsMcpRunning));
+        }
+
+        if (Application.Current != null)
+            Avalonia.Threading.Dispatcher.UIThread.Post(Notify);
+        else
+            Notify();
+    }
+
+    private async Task ApplyMcpServerSettingAsync()
+    {
+        if (IsMcpEnabled)
+        {
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort);
+        }
+        else
+        {
+            await App.McpServer.StopAsync();
+        }
     }
 
     public string DbPath => DatabasePath.FullPath;
@@ -283,7 +353,9 @@ public class SettingsViewModel : ViewModelBase
             Language = SelectedLanguage?.Code ?? "en",
             IsAiEnabled = this.IsAiEnabled,
             AiEndpoint = this.AiEndpoint,
-            AiModelName = this.AiModelName
+            AiModelName = this.AiModelName,
+            IsMcpEnabled = this.IsMcpEnabled,
+            McpPort = this._mcpPort
         };
         SettingsPersistence.SaveSettings(settings);
     }

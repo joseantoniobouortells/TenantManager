@@ -41,5 +41,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TenantManager.Core\TenantManager.Core.csproj" />
+    <ProjectReference Include="..\TenantManager.Mcp\TenantManager.Mcp.csproj" />
   </ItemGroup>
 </Project>

@@ -304,4 +304,13 @@
     <system:String x:Key="ExplainChargeTooltip">Explicar cálculo de la cuota</system:String>
     <system:String x:Key="CompareCurrentRecalculationButton">Comparar con recálculo actual</system:String>
     <system:String x:Key="CloseButton">Cerrar</system:String>
+    <system:String x:Key="McpSettingsLabel">Servidor MCP Local (Solo Lectura)</system:String>
+    <system:String x:Key="McpSettingsDesc">Expone herramientas deterministas de solo lectura en 127.0.0.1 para clientes MCP locales compatibles mientras la aplicación está abierta.</system:String>
+    <system:String x:Key="EnableMcpLabel">Habilitar servidor MCP local al iniciar</system:String>
+    <system:String x:Key="McpStatusLabel">Estado:</system:String>
+    <system:String x:Key="McpPortLabel">Puerto local:</system:String>
+    <system:String x:Key="McpRestartButton">Aplicar / Reiniciar</system:String>
+    <system:String x:Key="McpEndpointLabel">Endpoint MCP:</system:String>
+    <system:String x:Key="McpTokenLabel">Token de sesión:</system:String>
+    <system:String x:Key="McpPrivacyNotice">Aviso de privacidad: el token cambia en cada reinicio y no se guarda en disco. Si conectas un cliente que use un modelo externo o en la nube, los datos devueltos por las herramientas MCP saldrán de tu equipo.</system:String>
 </ResourceDictionary>

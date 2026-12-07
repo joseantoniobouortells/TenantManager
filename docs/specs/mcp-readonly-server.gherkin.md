@@ -36,3 +36,18 @@ Feature: Read-only local MCP server pilot for deterministic rental charge explan
     Then startup fails clearly on stderr without creating, migrating, or modifying any database file
     And any write attempt on a connection opened by ReadOnlyDatabaseFactory is rejected by SQLite
     And the temporary SQLite database file hash remains byte-for-byte identical after an end-to-end MCP session
+
+  Scenario: Embedded Streamable HTTP MCP server starts on 127.0.0.1 with Bearer token and Host/Origin protection
+    Given TenantManager.App or LocalMcpHttpServer is started against a fictitious SQLite database on 127.0.0.1
+    When a client sends a request without a Bearer token or with an invalid token
+    Then the server rejects the request with HTTP 401 Unauthorized
+    When a request includes a browser Origin header or an untrusted Host header
+    Then the server rejects the request with HTTP 403 Forbidden
+    When an MCP Streamable HTTP client connects with the valid Bearer token
+    Then it discovers only list_properties, list_tenants, and explain_charge and receives deterministic results with zero database mutations
+
+  Scenario: Duplicate instance or busy port is handled gracefully without crashing
+    Given a first LocalMcpHttpServer instance is already listening on a loopback port
+    When a second LocalMcpHttpServer instance attempts to start on the same port
+    Then the second instance transitions cleanly to PortInUse with a clear error message instead of throwing an unhandled crash
+    And after the first instance stops cleanly, the port is released and a new start succeeds

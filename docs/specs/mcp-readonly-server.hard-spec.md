@@ -30,6 +30,21 @@ All exposed tools carry MCP read-only metadata (`ReadOnly = true`, `Destructive 
    - **Property Isolation:** If `tenantId` does not belong to `propertyId`, returns `ok: false`, `errorCode: "tenant_not_in_property"` without leaking cross-property records.
    - **Historical Protection:** For persisted `MonthlyPayment` records, `includeCurrentRecalculation = false` (default) returns stored figures only (`mode: "historical_stored_only"`, `recalculated: null`) and states that per-invoice historical breakdown is not stored. Only when `includeCurrentRecalculation = true` is the current recalculation included (`mode: "historical_with_opt_in_recalculation"`), clearly separated and labeled as reference-only.
 
-## 4. Privacy & Compatibility Boundaries
+## 4. Local Streamable HTTP Transport & Access Control (`LocalMcpHttpServer`, Issue #9)
+In addition to the standalone `stdio` transport (`TenantManager.Mcp --db <path>`), `TenantManager.Mcp` provides a reusable `LocalMcpHttpServer` using `ModelContextProtocol.AspNetCore` (`2.4.1`) with Streamable HTTP (`WithHttpTransport(o => o.Stateless = true)` mapped at `/mcp`):
+- **Loopback-Only Binding:** Binds strictly to `IPAddress.Loopback` (`127.0.0.1:<port>`, default port `5189`, configurable via settings or `--port`). Never binds to `0.0.0.0`, `::`, or external network interfaces.
+- **Per-Session Bearer Token:** Generates a cryptographically random 32-byte base64url Bearer token in memory on startup (unless explicitly provided for deterministic testing). Every request to `/mcp` must present `Authorization: Bearer <token>` verified in constant time (`CryptographicOperations.FixedTimeEquals`); missing or invalid tokens return `401 Unauthorized`. Tokens are never committed to Git or persisted to `settings.json`.
+- **Host & Origin Protection:**
+  - `Host` header must match `127.0.0.1`, `127.0.0.1:<port>`, `localhost`, or `localhost:<port>`; otherwise rejected with `403 Forbidden` (DNS rebinding protection).
+  - Any request containing a browser `Origin` header is rejected with `403 Forbidden` (blocks local web-page CSRF against `127.0.0.1`).
+- **Duplicate Instance / Busy Port Handling:** If the configured port is already bound by another `TenantManager` instance or local process, `LocalMcpHttpServer` catches the bind error cleanly, transitions to `McpServerStatus.PortInUse` with an explicit diagnostic message, and never crashes the desktop application.
+- **Same Read-Only Tool Surface:** Exposes only `list_properties`, `list_tenants`, and `explain_charge` over `ReadOnlyDatabaseFactory` (`Mode=ReadOnly` + `PRAGMA query_only = ON` + `NoTracking`).
+
+## 5. Integrated Desktop App Lifecycle (`TenantManager.App`, Issue #9)
+- **Auto-Start & Clean Shutdown:** `App.OnFrameworkInitializationCompleted()` starts `LocalMcpHttpServer` automatically when `AppSettings.IsMcpEnabled` is `true` (default `true`) after EF Core migrations finish, and shuts it down cleanly on `desktop.Exit`.
+- **Safe Fictitious-DB Testing:** `DatabasePath.FullPath` honors an explicit `TENANTMANAGER_DB_PATH` environment variable when set, allowing both `TenantManager.App` and `TenantManager.Mcp` to run against an isolated fictitious SQLite database without touching the real production database.
+- **Settings UI Visibility:** `SettingsView` / `SettingsViewModel` displays live server status (`Running`, `PortInUse`, `Stopped`, `Error`), endpoint URL (`http://127.0.0.1:<port>/mcp`), session Bearer token (read-only), configurable port, enable/disable toggle, and restart button.
+
+## 6. Privacy & Compatibility Boundaries
 - MCP alone does not guarantee data remains local: if an MCP client forwards tool outputs to an external/cloud model, those data leave the user's machine.
-- Client/model compatibility (e.g., ChatGPT Work, Claude Desktop, LM Studio) must be verified per client and transport; this pilot verifies standard MCP `stdio` protocol compliance via automated end-to-end client/server tests.
+- Client/model compatibility (e.g., Codex / ChatGPT Work, Claude Desktop, LM Studio) must be verified per client and transport; automated tests verify both `stdio` and Streamable HTTP (`127.0.0.1`) MCP protocol compliance, while live Codex/ChatGPT Work verification is tracked separately in Issue #9.

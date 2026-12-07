@@ -304,4 +304,13 @@
     <system:String x:Key="ExplainChargeTooltip">Explain charge calculation</system:String>
     <system:String x:Key="CompareCurrentRecalculationButton">Compare with current recalculation</system:String>
     <system:String x:Key="CloseButton">Close</system:String>
+    <system:String x:Key="McpSettingsLabel">Local MCP Server (Read-Only)</system:String>
+    <system:String x:Key="McpSettingsDesc">Exposes deterministic read-only tools on 127.0.0.1 for compatible local MCP clients while the app is running.</system:String>
+    <system:String x:Key="EnableMcpLabel">Enable local MCP server on startup</system:String>
+    <system:String x:Key="McpStatusLabel">Status:</system:String>
+    <system:String x:Key="McpPortLabel">Local Port:</system:String>
+    <system:String x:Key="McpRestartButton">Apply / Restart</system:String>
+    <system:String x:Key="McpEndpointLabel">MCP Endpoint:</system:String>
+    <system:String x:Key="McpTokenLabel">Session Token:</system:String>
+    <system:String x:Key="McpPrivacyNotice">Privacy notice: the session token rotates on every restart and is never saved to disk. If you connect a client backed by an external/cloud model, data returned by MCP tools will leave your machine.</system:String>
 </ResourceDictionary>

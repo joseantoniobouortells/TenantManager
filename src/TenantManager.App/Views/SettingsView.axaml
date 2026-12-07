@@ -92,6 +92,35 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Local MCP Server Section -->
+                <Border Classes="Card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Classes="H2" Text="{DynamicResource McpSettingsLabel}" />
+                        <TextBlock Text="{DynamicResource McpSettingsDesc}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+
+                        <ToggleSwitch Content="{DynamicResource EnableMcpLabel}" IsChecked="{Binding Settings.IsMcpEnabled, Mode=TwoWay}" Margin="0 4 0 0" />
+
+                        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0 4 0 0">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource McpStatusLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" Margin="0 0 0 8" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Settings.McpStatusText}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0 0 0 8" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource McpPortLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" Margin="0 0 0 8" />
+                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0 0 0 8">
+                                <NumericUpDown Value="{Binding Settings.McpPort, Mode=TwoWay}" Minimum="1024" Maximum="65535" FormatString="0" Width="130" />
+                                <Button Content="{DynamicResource McpRestartButton}" Command="{Binding Settings.RestartMcpServerCommand}" Classes="Secondary" Padding="12 4" />
+                            </StackPanel>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource McpEndpointLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" Margin="0 0 0 8" IsVisible="{Binding Settings.IsMcpRunning}" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Settings.McpEndpointUrl}" IsReadOnly="True" VerticalAlignment="Center" Margin="0 0 0 8" IsVisible="{Binding Settings.IsMcpRunning}" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="{DynamicResource McpTokenLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" IsVisible="{Binding Settings.IsMcpRunning}" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Settings.McpAccessToken}" IsReadOnly="True" VerticalAlignment="Center" IsVisible="{Binding Settings.IsMcpRunning}" />
+                        </Grid>
+
+                        <TextBlock Text="{DynamicResource McpPrivacyNotice}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0 4 0 0" />
+                    </StackPanel>
+                </Border>
+
                 <!-- Information Section -->
                 <Border Classes="Card">
                     <StackPanel Spacing="16">

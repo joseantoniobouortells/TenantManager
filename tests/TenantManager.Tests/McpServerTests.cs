@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
@@ -399,6 +403,132 @@ public class McpServerTests : IDisposable
         Assert.NotEqual(0, proc.ExitCode);
         Assert.Equal(string.Empty, stdout);
         Assert.Contains("does not exist", stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(missingPath));
+    }
+
+    [Fact]
+    public async Task LocalMcpHttpServer_EnforcesBearerOriginHostSecurity_ServesRealStreamableHttpMcp_AndNeverModifiesDatabase()
+    {
+        var fixture = CreateFictitiousDatabase();
+        var hashBefore = ComputeSha256(fixture.DbPath);
+
+        await using var server = new LocalMcpHttpServer();
+        var started = await server.StartAsync(fixture.DbPath, port: 0);
+
+        Assert.True(started, server.StatusMessage);
+        Assert.Equal(McpServerStatus.Running, server.Status);
+        Assert.True(server.BoundPort > 0);
+        Assert.StartsWith("http://127.0.0.1:", server.EndpointUrl);
+        Assert.EndsWith("/mcp", server.EndpointUrl);
+        Assert.False(string.IsNullOrWhiteSpace(server.AccessToken));
+
+        using var rawHttp = new HttpClient();
+
+        // 1. Missing Bearer token -> 401 Unauthorized
+        using (var resp = await rawHttp.PostAsync(server.EndpointUrl, new StringContent("{}", Encoding.UTF8, "application/json")))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        // 2. Wrong Bearer token -> 401 Unauthorized
+        using (var req = new HttpRequestMessage(HttpMethod.Post, server.EndpointUrl))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "wrong-token");
+            req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var resp = await rawHttp.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        // 3. Browser Origin header -> 403 Forbidden (CSRF protection)
+        using (var req = new HttpRequestMessage(HttpMethod.Post, server.EndpointUrl))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", server.AccessToken);
+            req.Headers.Add("Origin", "http://evil.local");
+            req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var resp = await rawHttp.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+
+        // 4. Untrusted Host header -> 403 Forbidden (DNS rebinding protection)
+        using (var req = new HttpRequestMessage(HttpMethod.Post, server.EndpointUrl))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", server.AccessToken);
+            req.Headers.Host = "evil.example.com";
+            req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var resp = await rawHttp.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+
+        // 5. Real MCP client over Streamable HTTP with valid Bearer token
+        var httpTransport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(server.EndpointUrl),
+            AdditionalHeaders = new Dictionary<string, string>
+            {
+                ["Authorization"] = $"Bearer {server.AccessToken}"
+            }
+        });
+
+        await using var client = await McpClient.CreateAsync(httpTransport);
+
+        var tools = await client.ListToolsAsync();
+        var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
+        Assert.Equal(new[] { "explain_charge", "list_properties", "list_tenants" }, toolNames);
+        foreach (var tool in tools)
+        {
+            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == true);
+            Assert.True(tool.ProtocolTool.Annotations?.DestructiveHint == false);
+        }
+
+        var explainResult = await client.CallToolAsync("explain_charge", new Dictionary<string, object?>
+        {
+            ["propertyId"] = fixture.PropAId,
+            ["tenantId"] = fixture.TenantPendingId,
+            ["year"] = 2026,
+            ["month"] = 12,
+            ["includeCurrentRecalculation"] = false,
+            ["language"] = "es"
+        });
+        var explainJson = JsonDocument.Parse(Assert.IsType<TextContentBlock>(explainResult.Content[0]).Text).RootElement;
+        Assert.True(explainJson.GetProperty("ok").GetBoolean());
+        Assert.Equal("pending_proposal", explainJson.GetProperty("mode").GetString());
+        Assert.Equal(365.76m, explainJson.GetProperty("recalculated").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(365.00m, explainJson.GetProperty("recalculated").GetProperty("suggestedPaidAmount").GetDecimal());
+
+        await server.StopAsync();
+        Assert.Equal(McpServerStatus.Stopped, server.Status);
+
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
+    }
+
+    [Fact]
+    public async Task LocalMcpHttpServer_HandlesDuplicateInstanceBusyPortGracefully_AndRecoversAfterStop()
+    {
+        var fixture = CreateFictitiousDatabase();
+
+        await using var server1 = new LocalMcpHttpServer();
+        Assert.True(await server1.StartAsync(fixture.DbPath, port: 0));
+        int sharedPort = server1.BoundPort;
+
+        // Second instance on same port must NOT crash; transitions cleanly to PortInUse
+        await using var server2 = new LocalMcpHttpServer();
+        var secondStarted = await server2.StartAsync(fixture.DbPath, port: sharedPort);
+        Assert.False(secondStarted);
+        Assert.Equal(McpServerStatus.PortInUse, server2.Status);
+        Assert.Contains("already in use", server2.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(McpServerStatus.Running, server1.Status);
+
+        // Once server1 stops, port is released and server2 starts cleanly
+        await server1.StopAsync();
+        Assert.True(await server2.StartAsync(fixture.DbPath, port: sharedPort));
+        Assert.Equal(McpServerStatus.Running, server2.Status);
+        Assert.Equal(sharedPort, server2.BoundPort);
+
+        // Missing database transitions cleanly to Error without creating a file
+        var missingPath = Path.Combine(_tempDir, "missing_http.db");
+        Assert.False(await server2.StartAsync(missingPath, port: 0));
+        Assert.Equal(McpServerStatus.Error, server2.Status);
         Assert.False(File.Exists(missingPath));
     }
 }
