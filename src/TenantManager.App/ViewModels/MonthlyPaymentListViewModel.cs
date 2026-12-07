@@ -251,24 +251,41 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         private set
         {
             if (SetProperty(ref _editPriorBalance, value))
-                OnPropertyChanged(nameof(EditSuggestedPaidAmount));
+                NotifyBreakdownChanged();
         }
     }
 
-    public decimal EditSuggestedPaidAmount =>
-        Math.Max(0m, TenantBalanceCalculator.CalculateSuggestedPaidAmount(
-            EditExpectedRentAmount, EditExpectedExpenseAmount, EditPriorBalance));
+    private TenantBalanceBreakdown CurrentBreakdown =>
+        TenantBalanceCalculator.CalculateBreakdown(
+            EditExpectedRentAmount, EditExpectedExpenseAmount, EditPriorBalance);
+
+    public decimal EditCreditAppliedAmount => CurrentBreakdown.CreditAppliedAmount;
+    public decimal EditRemainingCreditAmount => CurrentBreakdown.RemainingCreditAmount;
+    public bool HasCreditApplied => EditCreditAppliedAmount > 0m;
+    public bool HasRemainingCredit => EditRemainingCreditAmount > 0m;
+    public decimal EditSuggestedPaidAmount => CurrentBreakdown.SuggestedPaidAmount;
 
     private void NotifyBreakdownChanged()
     {
         OnPropertyChanged(nameof(EditSubtotal));
+        OnPropertyChanged(nameof(EditCreditAppliedAmount));
+        OnPropertyChanged(nameof(EditRemainingCreditAmount));
+        OnPropertyChanged(nameof(HasCreditApplied));
+        OnPropertyChanged(nameof(HasRemainingCredit));
         OnPropertyChanged(nameof(EditSuggestedPaidAmount));
     }
 
     private void RefreshEditPriorBalance()
     {
+        int? beforeYear = EditYear > 2000 ? (int)EditYear : null;
+        int? beforeMonth = EditMonth >= 1 && EditMonth <= 12 ? (int)EditMonth : null;
+
         EditPriorBalance = EditSelectedTenant != null
-            ? GetTenantBalance(EditSelectedTenant.Id, excludePaymentId: _editingPayment?.Id)
+            ? GetTenantBalance(
+                EditSelectedTenant.Id,
+                excludePaymentId: _editingPayment?.Id,
+                beforeYear: beforeYear,
+                beforeMonth: beforeMonth)
             : 0m;
     }
 
@@ -593,12 +610,17 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Register pending payment ────────────────────────────────────────────
 
-    public decimal GetTenantBalance(int tenantId, int? excludePaymentId = null)
+    public decimal GetTenantBalance(
+        int tenantId,
+        int? excludePaymentId = null,
+        int? beforeYear = null,
+        int? beforeMonth = null)
     {
         var payments = _db.MonthlyPayments
             .Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId)
             .ToList();
-        return TenantBalanceCalculator.CalculateBalance(payments, tenantId, _currentPropertyId, excludePaymentId);
+        return TenantBalanceCalculator.CalculateBalance(
+            payments, tenantId, _currentPropertyId, excludePaymentId, beforeYear, beforeMonth);
     }
 
     private void StartRegisterPending(ComputedPendingPayment? pending)

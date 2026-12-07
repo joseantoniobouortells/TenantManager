@@ -295,6 +295,8 @@
     <system:String x:Key="CollectPaymentTitle">Collect Payment</system:String>
     <system:String x:Key="PaymentSubtotalLabel">Subtotal:</system:String>
     <system:String x:Key="PaymentPriorBalanceLabel">Prior balance:</system:String>
+    <system:String x:Key="PaymentCreditAppliedLabel">Credit applied:</system:String>
+    <system:String x:Key="PaymentRemainingCreditLabel">Remaining credit:</system:String>
     <system:String x:Key="PaymentSuggestedLabel">Suggested:</system:String>
     <system:String x:Key="ProposeExpensesButton">Propose expenses</system:String>
     <system:String x:Key="ApplySuggestedButton">Apply suggested</system:String>

@@ -88,3 +88,10 @@ Feature: Excepciones de Gastos por Categoría
     Given que existe un contrato Variable con excepciones, valor residual en FixedExpenseAmount y facturas en M-1
     When se consultan las cuotas pendientes en ExpectedChargeCalculator, MonthlyPaymentListViewModel, DashboardViewModel y SemanticQueryExecutor
     Then todos devuelven exactamente el mismo importe esperado sin sumar el FixedExpenseAmount residual y respetando la cobertura de M y M-1
+
+  Scenario: Redondeo simétrico por línea a dos decimales alejándose de cero y compensación gasto/abono
+    Given un contrato Variable cuyas dos facturas repercutibles de M-1 generan partes brutas de 10.344 y 3.344
+    When se calcula el gasto esperado en Core, Pagos, Panel y Asistente IA
+    Then cada línea se redondea individualmente a 10.34 y 3.34
+    And el total coincide exactamente con el desglose: 13.68 (no 13.69)
+    And una línea con parte bruta 10.345 se redondea a 10.35 y su opuesta -10.345 se redondea a -10.35, compensándose a 0.00

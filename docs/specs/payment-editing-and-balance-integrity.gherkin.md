@@ -78,3 +78,16 @@ Feature: Historical Payment Editing Integrity and Non-Self-Including Balance (Is
     Given a payment already exists for Tenant A in the current month
     When the user attempts to save another New Payment for Tenant A in the same month
     Then the form stays open and SaveErrorMessage is non-empty
+
+  Scenario: Excess credit 400 covers 320 charge with 0 suggested and carries 80 to the next month
+    Given a tenant with a +400.00 credit from month M-1
+    When the user registers month M with ExpectedRent 320.00 and ExpectedExpense 0.00
+    Then EditSuggestedPaidAmount is 0.00, EditCreditAppliedAmount is 320.00, and EditRemainingCreditAmount is 80.00
+    When month M is saved with PaidAmount 0.00 and Status Paid
+    And the user opens month M+1 with ExpectedRent 320.00
+    Then EditPriorBalance is +80.00, EditCreditAppliedAmount is 80.00, EditRemainingCreditAmount is 0.00, and EditSuggestedPaidAmount is 240.00
+
+  Scenario: Point-in-time historical balance for March excludes March and April accrual periods
+    Given a tenant with payments in February (+50.00 credit), March (0.00), and April (+100.00 credit paid early in March)
+    When the user opens or evaluates March
+    Then EditPriorBalance is +50.00 (including only periods strictly before March, ordered by accrual Year/Month)

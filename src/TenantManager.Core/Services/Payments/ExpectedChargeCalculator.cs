@@ -5,6 +5,15 @@ using TenantManager.App.Domain;
 
 namespace TenantManager.Core.Services.Payments;
 
+public sealed record ExpectedExpenseLine(
+    int InvoiceId,
+    int CategoryId,
+    string CategoryName,
+    decimal InvoiceAmount,
+    decimal AppliedPercentage,
+    decimal RawShare,
+    decimal RoundedShare);
+
 public sealed record ExpectedChargeResult(
     decimal ExpectedRentAmount,
     decimal ExpectedExpenseAmount,
@@ -14,7 +23,8 @@ public sealed record ExpectedChargeResult(
     int PreviousMonthCoveredDays,
     int PreviousMonthTotalDays,
     string? ExpenseReviewNotice,
-    bool HasPreviousMonthChargeableInvoices);
+    bool HasPreviousMonthChargeableInvoices,
+    IReadOnlyList<ExpectedExpenseLine>? ExpenseLines = null);
 
 /// <summary>
 /// Centralized, pure, UI-independent calculator for expected monthly rent and expenses.
@@ -24,10 +34,22 @@ public sealed record ExpectedChargeResult(
 /// - Contractual coverage in M-1 (Full, Partial, None) governs variable expenses without prorating.
 /// - Category percentage overrides (including 0%) and chargeable flags are applied per property.
 /// - Residual FixedExpenseAmount is never added when ExpensePaymentType is Variable.
-/// - Exact decimal precision is preserved without arbitrary unapproved rounding.
+/// - Per-invoice symmetric rounding (approved 07-12-2026): each attributed invoice share is rounded
+///   to 2 decimals symmetrically away from zero on midpoint ties (MidpointRounding.AwayFromZero:
+///   10.345 -> 10.35, -10.345 -> -10.35, so opposite charges and refunds cancel to 0.00), and the
+///   monthly total is the exact sum of the rounded lines. UI negative-invoice entry remains disabled.
 /// </summary>
 public static class ExpectedChargeCalculator
 {
+    /// <summary>
+    /// Rounds a single attributed invoice share to 2 decimal places symmetrically away from zero
+    /// on midpoint ties (MidpointRounding.AwayFromZero: 10.345 -&gt; 10.35, -10.345 -&gt; -10.35).
+    /// </summary>
+    public static decimal RoundExpenseShare(decimal rawShare)
+    {
+        return Math.Round(rawShare, 2, MidpointRounding.AwayFromZero);
+    }
+
     public static ExpectedChargeResult? CalculateForContractMonth(
         RentalContract contract,
         IEnumerable<RentalContractExtension>? allExtensions,
@@ -86,23 +108,23 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: 0,
                 PreviousMonthTotalDays: 0,
                 ExpenseReviewNotice: null,
-                HasPreviousMonthChargeableInvoices: false);
+                HasPreviousMonthChargeableInvoices: false,
+                ExpenseLines: Array.Empty<ExpectedExpenseLine>());
         }
 
         var prevCoverage = ContractCoverageEvaluator.EvaluatePreviousMonthCoverage(
             contract, contractExtensions, year, month);
 
         var prevDate = new DateTime(year, month, 1).AddMonths(-1);
-        var chargeableCategoryIds = categories
+        var chargeableCategories = categories
             .Where(c => c.IsChargeable)
-            .Select(c => c.Id)
-            .ToHashSet();
+            .ToDictionary(c => c.Id, c => c.Name);
 
         var prevInvoices = propertyInvoices
             .Where(i => i.PropertyId == contract.PropertyId
                 && i.Year == prevDate.Year
                 && i.Month == prevDate.Month
-                && chargeableCategoryIds.Contains(i.CategoryId))
+                && chargeableCategories.ContainsKey(i.CategoryId))
             .ToList();
 
         bool hasPrevInvoices = prevInvoices.Count > 0;
@@ -118,16 +140,30 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: prevCoverage.CoveredDays,
                 PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
                 ExpenseReviewNotice: null,
-                HasPreviousMonthChargeableInvoices: hasPrevInvoices);
+                HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+                ExpenseLines: Array.Empty<ExpectedExpenseLine>());
         }
 
+        var lines = new List<ExpectedExpenseLine>(prevInvoices.Count);
         decimal variableExpense = 0m;
         foreach (var invoice in prevInvoices)
         {
             var overridePct = contract.ExpenseOverrides?
                 .FirstOrDefault(o => o.CategoryId == invoice.CategoryId)?.Percentage;
             var pctToApply = overridePct ?? variablePct;
-            variableExpense += invoice.Amount * (pctToApply / 100m);
+            var rawShare = invoice.Amount * (pctToApply / 100m);
+            var roundedShare = RoundExpenseShare(rawShare);
+
+            lines.Add(new ExpectedExpenseLine(
+                invoice.Id,
+                invoice.CategoryId,
+                chargeableCategories[invoice.CategoryId],
+                invoice.Amount,
+                pctToApply,
+                rawShare,
+                roundedShare));
+
+            variableExpense += roundedShare;
         }
 
         if (prevCoverage.Status == MonthCoverageStatus.Partial)
@@ -142,7 +178,8 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: prevCoverage.CoveredDays,
                 PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
                 ExpenseReviewNotice: notice,
-                HasPreviousMonthChargeableInvoices: hasPrevInvoices);
+                HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+                ExpenseLines: lines);
         }
 
         return new ExpectedChargeResult(
@@ -154,7 +191,8 @@ public static class ExpectedChargeCalculator
             PreviousMonthCoveredDays: prevCoverage.CoveredDays,
             PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
             ExpenseReviewNotice: null,
-            HasPreviousMonthChargeableInvoices: hasPrevInvoices);
+            HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+            ExpenseLines: lines);
     }
 
     public static ExpectedChargeResult? CalculateForTenantMonth(

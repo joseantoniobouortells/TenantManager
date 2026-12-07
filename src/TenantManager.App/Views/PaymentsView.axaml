@@ -74,6 +74,10 @@
                                     <TextBlock Text="{Binding PaymentList.EditSubtotal, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Margin="0 0 12 0" />
                                     <TextBlock Text="{DynamicResource PaymentPriorBalanceLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" />
                                     <TextBlock Text="{Binding PaymentList.EditPriorBalance, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Margin="0 0 12 0" />
+                                    <TextBlock Text="{DynamicResource PaymentCreditAppliedLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" IsVisible="{Binding PaymentList.HasCreditApplied}" />
+                                    <TextBlock Text="{Binding PaymentList.EditCreditAppliedAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" Margin="0 0 12 0" IsVisible="{Binding PaymentList.HasCreditApplied}" />
+                                    <TextBlock Text="{DynamicResource PaymentRemainingCreditLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" IsVisible="{Binding PaymentList.HasRemainingCredit}" />
+                                    <TextBlock Text="{Binding PaymentList.EditRemainingCreditAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" Margin="0 0 12 0" IsVisible="{Binding PaymentList.HasRemainingCredit}" />
                                     <TextBlock Text="{DynamicResource PaymentSuggestedLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" />
                                     <TextBlock Text="{Binding PaymentList.EditSuggestedPaidAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" />
                                 </WrapPanel>

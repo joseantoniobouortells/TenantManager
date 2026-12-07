@@ -141,7 +141,7 @@ public class RemainingPaymentIssuesTests : IDisposable
     }
 
     [Fact]
-    public void ExpectedChargeCalculator_PreservesExactDecimalPrecisionWithoutUnapprovedRounding_AndHandlesUtcOffsets()
+    public void ExpectedChargeCalculator_RoundsPerInvoiceHalfUpForPositiveShares_AndHandlesUtcOffsets()
     {
         var contract = new RentalContract
         {
@@ -158,13 +158,17 @@ public class RemainingPaymentIssuesTests : IDisposable
         var categories = new List<ExpenseCategory> { new() { Id = 1, Name = "Electricity", IsChargeable = true } };
         var invoices = new List<ExpenseInvoice>
         {
-            new() { PropertyId = 1, CategoryId = 1, Year = 2026, Month = 11, Amount = 55.77m }
+            new() { Id = 10, PropertyId = 1, CategoryId = 1, Year = 2026, Month = 11, Amount = 55.77m }
         };
 
         var result = ExpectedChargeCalculator.CalculateForContractMonth(contract, null, 2026, 12, invoices, categories);
         Assert.NotNull(result);
-        // 55.77 * 33.33% = 18.588141 (no arbitrary rounding imposed while policy is pending)
-        Assert.Equal(18.588141m, result.ExpectedExpenseAmount);
+        // 55.77 * 33.33% = 18.588141 -> rounded per line to 18.59 (approved 07-12-2026)
+        Assert.Equal(18.59m, result.ExpectedExpenseAmount);
+        Assert.NotNull(result.ExpenseLines);
+        var line = Assert.Single(result.ExpenseLines);
+        Assert.Equal(18.588141m, line.RawShare);
+        Assert.Equal(18.59m, line.RoundedShare);
         Assert.False(result.RequiresExpenseReview);
     }
 
@@ -543,5 +547,337 @@ public class RemainingPaymentIssuesTests : IDisposable
         Assert.True(vm.IsEditing);
         Assert.True(vm.HasSaveError);
         Assert.False(string.IsNullOrWhiteSpace(vm.SaveErrorMessage));
+    }
+
+    // ─── P-011: Approved Rules (Excess Credit Carry-Over, Point-in-Time Balance, Per-Invoice Rounding) ──
+
+    [Fact]
+    public void ExcessCredit400_Covers320ChargeWithZeroPaid_AndCarries80ToNextMonthWithoutDoubleConsumption()
+    {
+        var currentMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        var prevMonth = currentMonth.AddMonths(-1);
+        var nextMonth = currentMonth.AddMonths(1);
+        int propId;
+        int tenantId;
+
+        using (var seed = CreateContext())
+        {
+            var prop = new Property { Name = "Property Excess400" };
+            seed.Properties.Add(prop);
+            seed.SaveChanges();
+            propId = prop.Id;
+
+            var tenant = new Tenant { FullName = "Tenant Credit400", PropertyId = propId };
+            seed.Tenants.Add(tenant);
+            seed.SaveChanges();
+            tenantId = tenant.Id;
+
+            seed.RentalContracts.Add(new RentalContract
+            {
+                PropertyId = propId,
+                TenantId = tenant.Id,
+                StartDate = new DateTimeOffset(prevMonth),
+                MonthlyRent = 320m,
+                ExpensePaymentType = ExpensePaymentType.Fixed,
+                FixedExpenseAmount = 0m
+            });
+
+            // Month M-1: +400.00 credit (Paid 720 on 320 expected)
+            seed.MonthlyPayments.Add(new MonthlyPayment
+            {
+                PropertyId = propId,
+                TenantId = tenant.Id,
+                Year = prevMonth.Year,
+                Month = prevMonth.Month,
+                ExpectedRentAmount = 320m,
+                ExpectedExpenseAmount = 0m,
+                PaidAmount = 720m,
+                Status = PaymentStatus.Paid,
+                PaidDate = prevMonth.AddDays(1)
+            });
+            seed.SaveChanges();
+        }
+
+        // Step 1: Collect Month M (320 expected) -> 0 suggested, 320 applied, 80 remaining
+        using (var vmDb = CreateContext())
+        {
+            var vm = new MonthlyPaymentListViewModel(vmDb);
+            vm.LoadPayments(propId);
+            var pendingM = Assert.Single(vm.PendingPayments, p => p.TenantId == tenantId && p.Year == currentMonth.Year && p.Month == currentMonth.Month);
+
+            vm.RegisterPendingCommand.Execute(pendingM);
+            Assert.Equal(320m, vm.EditSubtotal);
+            Assert.Equal(400m, vm.EditPriorBalance);
+            Assert.Equal(320m, vm.EditCreditAppliedAmount);
+            Assert.Equal(80m, vm.EditRemainingCreditAmount);
+            Assert.True(vm.HasCreditApplied);
+            Assert.True(vm.HasRemainingCredit);
+            Assert.Equal(0m, vm.EditSuggestedPaidAmount);
+            Assert.Equal(0m, vm.EditPaidAmount);
+
+            // Save Month M with PaidAmount = 0.00, Status = Paid
+            vm.SavePaymentCommand.Execute(null);
+            Assert.False(vm.IsEditing);
+        }
+
+        // Step 2: Verify Dashboard Refresh preserves PaidAmount = 0.00 (issue #4 parity)
+        using (var dashDb = CreateContext())
+        {
+            var dash = new DashboardViewModel(dashDb);
+            dash.Refresh(propId);
+            Assert.Equal(320m, dash.ExpectedIncome);
+            Assert.Equal(0m, dash.CollectedIncome);
+        }
+
+        // Step 3: Open Month M+1 (320 expected) -> carries exactly +80 credit -> 240 suggested
+        using (var nextDb = CreateContext())
+        {
+            var vm = new MonthlyPaymentListViewModel(nextDb);
+            vm.LoadPayments(propId);
+            vm.NewPaymentCommand.Execute(null);
+            vm.EditYear = nextMonth.Year;
+            vm.EditMonth = nextMonth.Month;
+            vm.EditSelectedTenant = vm.AvailableTenants.Single(t => t.Id == tenantId);
+
+            Assert.Equal(320m, vm.EditSubtotal);
+            Assert.Equal(80m, vm.EditPriorBalance);
+            Assert.Equal(80m, vm.EditCreditAppliedAmount);
+            Assert.Equal(0m, vm.EditRemainingCreditAmount);
+            Assert.True(vm.HasCreditApplied);
+            Assert.False(vm.HasRemainingCredit);
+            Assert.Equal(240m, vm.EditSuggestedPaidAmount);
+            Assert.Equal(240m, vm.EditPaidAmount);
+        }
+    }
+
+    [Fact]
+    public void TenantBalanceBreakdown_HandlesCreditEqualLessDebtAndPartialWithoutDoubleConsumption()
+    {
+        // Credit equal to charge (320 vs 320)
+        var eq = TenantBalanceCalculator.CalculateBreakdown(320m, 0m, 320m);
+        Assert.Equal(320m, eq.CreditAppliedAmount);
+        Assert.Equal(0m, eq.RemainingCreditAmount);
+        Assert.Equal(0m, eq.SuggestedPaidAmount);
+
+        // Credit less than charge (100 vs 320)
+        var less = TenantBalanceCalculator.CalculateBreakdown(320m, 0m, 100m);
+        Assert.Equal(100m, less.CreditAppliedAmount);
+        Assert.Equal(0m, less.RemainingCreditAmount);
+        Assert.Equal(220m, less.SuggestedPaidAmount);
+
+        // Debt (-50 vs 320)
+        var debt = TenantBalanceCalculator.CalculateBreakdown(320m, 0m, -50m);
+        Assert.Equal(0m, debt.CreditAppliedAmount);
+        Assert.Equal(0m, debt.RemainingCreditAmount);
+        Assert.Equal(370m, debt.SuggestedPaidAmount);
+
+        // Partial payment sequence: M1 +100 credit; M2 Expected 320, Paid 100 (Partial) -> M3 prior balance = +100 + (100 - 320) = -120
+        var payments = new List<MonthlyPayment>
+        {
+            new() { Id = 1, PropertyId = 1, TenantId = 1, Year = 2026, Month = 1, ExpectedRentAmount = 320m, PaidAmount = 420m, Status = PaymentStatus.Paid },
+            new() { Id = 2, PropertyId = 1, TenantId = 1, Year = 2026, Month = 2, ExpectedRentAmount = 320m, PaidAmount = 100m, Status = PaymentStatus.Partial }
+        };
+        var balM2 = TenantBalanceCalculator.CalculateBalance(payments, 1, 1, beforeYear: 2026, beforeMonth: 2);
+        var balM3 = TenantBalanceCalculator.CalculateBalance(payments, 1, 1, beforeYear: 2026, beforeMonth: 3);
+        Assert.Equal(100m, balM2);
+        Assert.Equal(-120m, balM3);
+    }
+
+    [Fact]
+    public void HistoricalBalanceForMarch_ExcludesMarchAndLaterAccrualPeriods_UsesAccrualNotPaidDate_AndRecomputesOnEditOrDelete()
+    {
+        int prop1Id;
+        int tenant1Id;
+        int febPaymentId;
+        int marPaymentId;
+
+        using (var seed = CreateContext())
+        {
+            var prop1 = new Property { Name = "Property Hist1" };
+            var prop2 = new Property { Name = "Property Hist2" };
+            seed.Properties.AddRange(prop1, prop2);
+            seed.SaveChanges();
+            prop1Id = prop1.Id;
+
+            var t1 = new Tenant { FullName = "Tenant March", PropertyId = prop1.Id };
+            var t2 = new Tenant { FullName = "Tenant Other", PropertyId = prop1.Id };
+            seed.Tenants.AddRange(t1, t2);
+            seed.SaveChanges();
+            tenant1Id = t1.Id;
+
+            // Jan 2026: +30 credit
+            var jan = new MonthlyPayment { PropertyId = prop1.Id, TenantId = t1.Id, Year = 2026, Month = 1, ExpectedRentAmount = 300m, PaidAmount = 330m, Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 1, 5) };
+            // Feb 2026: +20 credit, paid LATE on 2026-03-02 (still counts before March by accrual period!)
+            var feb = new MonthlyPayment { PropertyId = prop1.Id, TenantId = t1.Id, Year = 2026, Month = 2, ExpectedRentAmount = 300m, PaidAmount = 320m, Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 3, 2) };
+            // Mar 2026: settled (0 delta)
+            var mar = new MonthlyPayment { PropertyId = prop1.Id, TenantId = t1.Id, Year = 2026, Month = 3, ExpectedRentAmount = 300m, PaidAmount = 300m, Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 3, 5) };
+            // Apr 2026: +100 advance credit, paid EARLY on 2026-03-28 (must NOT leak into March!)
+            var apr = new MonthlyPayment { PropertyId = prop1.Id, TenantId = t1.Id, Year = 2026, Month = 4, ExpectedRentAmount = 300m, PaidAmount = 400m, Status = PaymentStatus.Paid, PaidDate = new DateTime(2026, 3, 28) };
+            // Isolation controls: other tenant & other property in strictly earlier periods
+            var otherTenant = new MonthlyPayment { PropertyId = prop1.Id, TenantId = t2.Id, Year = 2026, Month = 1, ExpectedRentAmount = 300m, PaidAmount = 900m, Status = PaymentStatus.Paid };
+            var otherProp = new MonthlyPayment { PropertyId = prop2.Id, TenantId = t1.Id, Year = 2025, Month = 12, ExpectedRentAmount = 300m, PaidAmount = 900m, Status = PaymentStatus.Paid };
+
+            seed.MonthlyPayments.AddRange(jan, feb, mar, apr, otherTenant, otherProp);
+            seed.SaveChanges();
+            febPaymentId = feb.Id;
+            marPaymentId = mar.Id;
+        }
+
+        using var vmDb = CreateContext();
+        var vm = new MonthlyPaymentListViewModel(vmDb);
+        vm.LoadPayments(prop1Id);
+
+        // Open March 2026: prior balance must be +30 (Jan) + +20 (Feb) = +50 (excludes Mar and Apr!)
+        vm.SelectedItem = vm.Payments.Single(p => p.Payment.Id == marPaymentId);
+        Assert.Equal(50m, vm.EditPriorBalance);
+        Assert.Equal(50m, vm.EditCreditAppliedAmount);
+        Assert.Equal(250m, vm.EditSuggestedPaidAmount);
+        Assert.Equal(300m, vm.EditPaidAmount); // Historical PaidAmount preserved!
+
+        // Correct February payment (remove +20 overpayment -> PaidAmount = 300) and verify March updates to +30
+        var febItem = vm.Payments.Single(p => p.Payment.Id == febPaymentId);
+        vm.SelectedItem = febItem;
+        Assert.Equal(30m, vm.EditPriorBalance); // Feb only sees Jan (+30)
+        vm.EditPaidAmount = 300m;
+        vm.SavePaymentCommand.Execute(null);
+
+        vm.SelectedItem = vm.Payments.Single(p => p.Payment.Id == marPaymentId);
+        Assert.Equal(30m, vm.EditPriorBalance);
+
+        // Delete February payment and verify March still sees only Jan (+30) without corruption
+        vm.DeletePayments(new[] { vm.Payments.Single(p => p.Payment.Id == febPaymentId) });
+        Assert.Equal(30m, vm.GetTenantBalance(tenant1Id, beforeYear: 2026, beforeMonth: 3));
+    }
+
+    [Fact]
+    public async Task PerInvoiceRounding_Reference10344Plus3344Equals1368_MidpointTies_AndExactCrossLayerParity()
+    {
+        // Exact unit checks on RoundExpenseShare (symmetric AwayFromZero: 10.345 -> 10.35, -10.345 -> -10.35)
+        Assert.Equal(10.35m, ExpectedChargeCalculator.RoundExpenseShare(10.345m));
+        Assert.Equal(-10.35m, ExpectedChargeCalculator.RoundExpenseShare(-10.345m));
+        Assert.Equal(0.00m, ExpectedChargeCalculator.RoundExpenseShare(10.345m) + ExpectedChargeCalculator.RoundExpenseShare(-10.345m));
+        Assert.Equal(10.34m, ExpectedChargeCalculator.RoundExpenseShare(10.344m));
+        Assert.Equal(-10.34m, ExpectedChargeCalculator.RoundExpenseShare(-10.344m));
+        Assert.Equal(3.34m, ExpectedChargeCalculator.RoundExpenseShare(3.344m));
+        Assert.Equal(0.01m, ExpectedChargeCalculator.RoundExpenseShare(0.005m));
+        Assert.Equal(-0.01m, ExpectedChargeCalculator.RoundExpenseShare(-0.005m));
+        Assert.Equal(10.34m, ExpectedChargeCalculator.RoundExpenseShare(10.335m));
+        Assert.Equal(-10.34m, ExpectedChargeCalculator.RoundExpenseShare(-10.335m));
+
+        // Opposite expense and refund invoices cancel out exactly to 0.00 via ExpectedChargeCalculator
+        var cancelContract = new RentalContract
+        {
+            Id = 99, PropertyId = 99, TenantId = 99,
+            StartDate = new DateTimeOffset(new DateTime(2026, 10, 1)),
+            MonthlyRent = 300m, ExpensePaymentType = ExpensePaymentType.Variable, VariableExpensePercentage = 50m
+        };
+        var cancelCategories = new List<ExpenseCategory> { new() { Id = 1, Name = "Utilities", IsChargeable = true } };
+        var cancelInvoices = new List<ExpenseInvoice>
+        {
+            new() { Id = 1, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 11, Amount = 20.69m },   // +10.345 -> +10.35
+            new() { Id = 2, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 11, Amount = -20.69m }   // -10.345 -> -10.35
+        };
+        var cancelResult = ExpectedChargeCalculator.CalculateForContractMonth(cancelContract, null, 2026, 12, cancelInvoices, cancelCategories);
+        Assert.NotNull(cancelResult);
+        Assert.Equal(0.00m, cancelResult.ExpectedExpenseAmount);
+        Assert.Equal(0.00m, cancelResult.ExpenseLines!.Sum(l => l.RoundedShare));
+
+        // Reference scenario: two invoices with 50% share yielding raw 10.344 and 3.344 -> 10.34 + 3.34 = 13.68 (NOT 13.69)
+        var currentMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        var prevMonth = currentMonth.AddMonths(-1);
+        int propId;
+        int tenantId;
+
+        using (var seed = CreateContext())
+        {
+            var prop = new Property { Name = "Property RoundingRef" };
+            seed.Properties.Add(prop);
+            seed.SaveChanges();
+            propId = prop.Id;
+
+            var tenant = new Tenant { FullName = "Tenant Rounding", PropertyId = propId };
+            var cat1 = new ExpenseCategory { Name = "Electricity", IsChargeable = true };
+            var cat2 = new ExpenseCategory { Name = "Water", IsChargeable = true };
+            seed.Tenants.Add(tenant);
+            seed.ExpenseCategories.AddRange(cat1, cat2);
+            seed.SaveChanges();
+            tenantId = tenant.Id;
+
+            seed.RentalContracts.Add(new RentalContract
+            {
+                PropertyId = propId,
+                TenantId = tenant.Id,
+                StartDate = new DateTimeOffset(prevMonth),
+                MonthlyRent = 300m,
+                ExpensePaymentType = ExpensePaymentType.Variable,
+                VariableExpensePercentage = 50m
+            });
+
+            seed.MonthlyPayments.Add(new MonthlyPayment
+            {
+                PropertyId = propId,
+                TenantId = tenant.Id,
+                Year = prevMonth.Year,
+                Month = prevMonth.Month,
+                ExpectedRentAmount = 300m,
+                PaidAmount = 300m,
+                Status = PaymentStatus.Paid
+            });
+
+            // 20.688 * 50% = 10.344 -> 10.34; 6.688 * 50% = 3.344 -> 3.34; sum = 13.68 (sum before rounding would be 13.688 -> 13.69)
+            seed.ExpenseInvoices.AddRange(
+                new ExpenseInvoice { PropertyId = propId, CategoryId = cat1.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 20.688m },
+                new ExpenseInvoice { PropertyId = propId, CategoryId = cat2.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 6.688m }
+            );
+            seed.SaveChanges();
+        }
+
+        // Core breakdown check
+        using (var coreDb = CreateContext())
+        {
+            var contract = coreDb.RentalContracts.Include(c => c.ExpenseOverrides).Single(c => c.PropertyId == propId);
+            var invoices = coreDb.ExpenseInvoices.Where(i => i.PropertyId == propId).ToList();
+            var categories = coreDb.ExpenseCategories.ToList();
+            var charge = ExpectedChargeCalculator.CalculateForContractMonth(contract, null, currentMonth.Year, currentMonth.Month, invoices, categories);
+            Assert.NotNull(charge);
+            Assert.NotNull(charge.ExpenseLines);
+            Assert.Equal(2, charge.ExpenseLines.Count);
+            Assert.Equal(13.68m, charge.ExpenseLines.Sum(l => l.RoundedShare));
+            Assert.Equal(13.68m, charge.ExpectedExpenseAmount);
+        }
+
+        // Payments parity
+        using var payDb = CreateContext();
+        var payVm = new MonthlyPaymentListViewModel(payDb);
+        payVm.LoadPayments(propId);
+        var payPending = Assert.Single(payVm.PendingPayments, p => p.TenantId == tenantId);
+        Assert.Equal(13.68m, payPending.ExpectedExpenseAmount);
+        Assert.Equal(313.68m, payPending.TotalExpected);
+
+        // Dashboard parity
+        using var dashDb = CreateContext();
+        var dashVm = new DashboardViewModel(dashDb);
+        dashVm.Refresh(propId);
+        var dashPending = Assert.Single(dashVm.PendingPayments, p => p.TenantId == tenantId);
+        Assert.Equal(13.68m, dashPending.ExpectedExpenseAmount);
+        Assert.Equal(313.68m, dashPending.TotalExpected);
+
+        // AI Assistant parity
+        using var aiDb = CreateContext();
+        var executor = new SemanticQueryExecutor(aiDb);
+        var aiResultObj = await executor.ExecuteAsync(new SemanticQueryPlan
+        {
+            Resource = SemanticQueryResource.Payments,
+            Operation = SemanticQueryOperation.List,
+            Filters = new List<SemanticQueryFilter>
+            {
+                new() { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = propId },
+                new() { Field = "status", Operator = SemanticQueryOperator.Equals, Value = "pending" }
+            },
+            Language = "es"
+        });
+        var aiRows = Assert.IsAssignableFrom<IEnumerable<object>>(aiResultObj).Cast<SemanticPaymentResult>().ToList();
+        var aiPending = Assert.Single(aiRows);
+        Assert.Equal(313.68m, aiPending.ExpectedAmount);
     }
 }

@@ -87,19 +87,21 @@ Se añadirá una sección de "Excepciones de Gastos" dentro del formulario de ed
 - Las tarjetas de pagos pendientes en `PaymentsView` y las filas de `DashboardView` muestran un aviso visible cuando `RequiresExpenseReview == true`.
 - En el formulario de registro de pago de `PaymentsView`, cuando `RequiresExpenseReview == true`, se muestra un banner de advertencia con una casilla de confirmación explícita (`IsExpenseReviewConfirmed`) que habilita el botón de guardar (`CanSavePayment`).
 
-### 5.4. Centralización en `TenantManager.Core` (Issue #5 — Parte implementada)
-- El servicio puro `ExpectedChargeCalculator` (`TenantManager.Core/Services/Payments/ExpectedChargeCalculator.cs`, sin dependencias Avalonia) centraliza el cálculo determinista de renta esperada, gasto fijo/variable, metadatos de cobertura en `M`/`M - 1` (`ContractCoverageEvaluator`) y aplicación de `ExpenseOverrides`.
+### 5.4. Centralización en `TenantManager.Core` y Redondeo por Línea (Issue #5 — Decisión aprobada el 07-12-2026)
+- El servicio puro `ExpectedChargeCalculator` (`TenantManager.Core/Services/Payments/ExpectedChargeCalculator.cs`, sin dependencias Avalonia) centraliza el cálculo determinista de renta esperada, gasto fijo/variable, metadatos de cobertura en `M`/`M - 1` (`ContractCoverageEvaluator`), desglose por factura (`ExpectedExpenseLine`) y aplicación de `ExpenseOverrides`.
 - **Consumidores unificados:** `MonthlyPaymentListViewModel`, `DashboardViewModel` y `SemanticQueryExecutor` / `SemanticDomainResolver` (cargando `.Include(c => c.ExpenseOverrides)` y omitiendo meses de hueco sin cobertura en `M`).
 - **Normalización de fechas:** las comparaciones de fechas de contratos y prórrogas usan `.Date` (`DateOnly`), evitando desfases por zona horaria/offset en fechas legadas de SQLite.
 - **Sin residuos de `FixedExpenseAmount`:** cuando `ExpensePaymentType == Variable`, no se suma ningún valor residual de `FixedExpenseAmount`.
-- **Sin redondeo arbitrario ni migración histórica:** los cálculos preservan la precisión decimal exacta sin aplicar un redondeo no aprobado, y los pagos históricos persistidos no se recalculan.
+- **Política de redondeo aprobada (07-12-2026):**
+  - Para cada factura repercutible de `M - 1`, se calcula su parte atribuida (`rawShare = invoice.Amount * (pctToApply / 100m)`), se redondea cada línea a 2 decimales de forma **simétrica alejándose de cero en empates** (`Math.Round(rawShare, 2, MidpointRounding.AwayFromZero)`: `10,345 → 10,35` y `−10,345 → −10,35`, de modo que un gasto y un abono exactamente opuestos se compensan a `0,00 €`), y se suman las líneas redondeadas (`ExpenseLines.Sum(l => l.RoundedShare)`).
+  - Ejemplo de referencia: `10,344 + 3,344` produce `10,34 + 3,34 = 13,68 €` (no `13,69 €`). El total coincide siempre exactamente con la suma del desglose `ExpenseLines` en Pagos, Panel y Asistente IA.
+  - **Alcance sobre devoluciones y presentación UI:** esta decisión define la regla matemática de redondeo simétrico por línea; **no** autoriza por sí misma habilitar facturas negativas en la interfaz (`ExpensesView` conserva `Minimum="0"`) ni define el flujo completo de negocio para devoluciones/abonos.
+- **Sin migración ni recálculo retroactivo:** los pagos históricos ya persistidos en SQLite no se modifican ni recalculan.
 
 ## 6. Migraciones
 El despliegue exigirá una migración `AddContractExpenseOverrides` para crear la tabla de relación. No será necesaria la migración de datos existentes, pues el sistema automáticamente operará con el porcentaje base al carecer de overrides. La evaluación de cobertura en `M` y `M - 1` y `ExpectedChargeCalculator` no requieren migraciones de esquema.
 
 ## 7. Decisiones Pendientes (NO Aprobadas)
-1. **Política de redondeo monetario (Issue #5 — mantiene el issue abierto):** queda pendiente de decisión de José Antonio:
-   - *Unidad de redondeo:* redondear **por factura individual** antes de sumar vs. redondear **sobre la suma mensual** de facturas repercutibles.
-   - *Modo de redondeo:* `MidpointRounding.AwayFromZero` vs. `MidpointRounding.ToEven`.
-2. **Cifra sugerida alternativa en cobertura parcial:** actualmente se parte de `0.00` en `EditExpectedExpenseAmount` mostrando el importe completo de `M - 1` solo como referencia informativa en el aviso y exigiendo confirmación explícita antes de guardar.
+1. **Habilitación UI y flujo de negocio para facturas negativas / devoluciones:** aunque el redondeo matemático simétrico (`AwayFromZero`) está aprobado, la entrada de facturas negativas en la UI (`ExpensesView`) y el tratamiento completo de devoluciones siguen fuera de alcance / sin definir.
+2. **Cifra sugerida alternativa en cobertura parcial:** actualmente se parte de `0.00` en `EditExpectedExpenseAmount` mostrando el importe completo de `M - 1` (ya redondeado por línea) solo como referencia informativa en el aviso y exigiendo confirmación explícita antes de guardar.
 3. **Fechas de consumo en facturas (`ExpenseInvoice`) y ocupación real:** el modelo actual no almacena `ConsumptionStartDate`/`ConsumptionEndDate` ni fechas de entrega de llaves; cualquier ajuste por facturas bimensuales o desfasadas sigue realizándose mediante edición manual.
