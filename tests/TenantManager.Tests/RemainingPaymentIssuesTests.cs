@@ -98,9 +98,9 @@ public class RemainingPaymentIssuesTests : IDisposable
             });
 
             seed.ExpenseInvoices.AddRange(
-                new ExpenseInvoice { PropertyId = propId, CategoryId = catUtil.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 100m },
-                new ExpenseInvoice { PropertyId = propId, CategoryId = catNet.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 40m },
-                new ExpenseInvoice { PropertyId = propId, CategoryId = catTax.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 200m }
+                new ExpenseInvoice { PropertyId = propId, CategoryId = catUtil.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 100m },
+                new ExpenseInvoice { PropertyId = propId, CategoryId = catNet.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 40m },
+                new ExpenseInvoice { PropertyId = propId, CategoryId = catTax.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 200m }
             );
             seed.SaveChanges();
         }
@@ -158,7 +158,7 @@ public class RemainingPaymentIssuesTests : IDisposable
         var categories = new List<ExpenseCategory> { new() { Id = 1, Name = "Electricity", IsChargeable = true } };
         var invoices = new List<ExpenseInvoice>
         {
-            new() { Id = 10, PropertyId = 1, CategoryId = 1, Year = 2026, Month = 11, Amount = 55.77m }
+            new() { Id = 10, PropertyId = 1, CategoryId = 1, Year = 2026, Month = 12, Amount = 55.77m }
         };
 
         var result = ExpectedChargeCalculator.CalculateForContractMonth(contract, null, 2026, 12, invoices, categories);
@@ -313,8 +313,8 @@ public class RemainingPaymentIssuesTests : IDisposable
             {
                 PropertyId = propId,
                 CategoryId = cat.Id,
-                Year = prevMonth.Year,
-                Month = prevMonth.Month,
+                Year = currentMonth.Year,
+                Month = currentMonth.Month,
                 Amount = 111.52m
             });
             seed.SaveChanges();
@@ -464,8 +464,8 @@ public class RemainingPaymentIssuesTests : IDisposable
             {
                 PropertyId = propId,
                 CategoryId = cat.Id,
-                Year = prevMonth.Year,
-                Month = prevMonth.Month,
+                Year = currentMonth.Year,
+                Month = currentMonth.Month,
                 Amount = 111.52m
             });
             seed.SaveChanges();
@@ -774,11 +774,12 @@ public class RemainingPaymentIssuesTests : IDisposable
         var cancelCategories = new List<ExpenseCategory> { new() { Id = 1, Name = "Utilities", IsChargeable = true } };
         var cancelInvoices = new List<ExpenseInvoice>
         {
-            new() { Id = 1, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 11, Amount = 20.69m },   // +10.345 -> +10.35
-            new() { Id = 2, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 11, Amount = -20.69m }   // -10.345 -> -10.35
+            new() { Id = 1, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 12, Amount = 20.69m },   // +10.345 -> +10.35
+            new() { Id = 2, PropertyId = 99, CategoryId = 1, Year = 2026, Month = 12, Amount = -20.69m }   // -10.345 -> -10.35
         };
         var cancelResult = ExpectedChargeCalculator.CalculateForContractMonth(cancelContract, null, 2026, 12, cancelInvoices, cancelCategories);
         Assert.NotNull(cancelResult);
+        Assert.Equal(2, cancelResult.ExpenseLines!.Count);
         Assert.Equal(0.00m, cancelResult.ExpectedExpenseAmount);
         Assert.Equal(0.00m, cancelResult.ExpenseLines!.Sum(l => l.RoundedShare));
 
@@ -826,8 +827,8 @@ public class RemainingPaymentIssuesTests : IDisposable
 
             // 20.688 * 50% = 10.344 -> 10.34; 6.688 * 50% = 3.344 -> 3.34; sum = 13.68 (sum before rounding would be 13.688 -> 13.69)
             seed.ExpenseInvoices.AddRange(
-                new ExpenseInvoice { PropertyId = propId, CategoryId = cat1.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 20.688m },
-                new ExpenseInvoice { PropertyId = propId, CategoryId = cat2.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 6.688m }
+                new ExpenseInvoice { PropertyId = propId, CategoryId = cat1.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 20.688m },
+                new ExpenseInvoice { PropertyId = propId, CategoryId = cat2.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 6.688m }
             );
             seed.SaveChanges();
         }

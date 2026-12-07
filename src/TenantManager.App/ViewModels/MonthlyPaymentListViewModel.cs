@@ -47,6 +47,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private decimal _editPriorBalance;
     private string _saveErrorMessage = string.Empty;
     private string _expenseProposalInfoText = string.Empty;
+    private bool _isShowingExplanation;
+    private string _explanationTitle = string.Empty;
+    private string _explanationText = string.Empty;
+    private ChargeExplanationResult? _currentExplanation;
 
     private int _currentPropertyId;
 
@@ -78,6 +82,11 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         DeletePaymentCommand = new RelayCommand(param => DeletePayment(param));
         ConfirmDeletePaymentCommand = new RelayCommand(_ => ConfirmDeletePayment());
         CancelDeletePaymentCommand = new RelayCommand(_ => CancelDeletePayment());
+
+        ExplainPendingCommand = new RelayCommand(param => ExplainPending(param as ComputedPendingPayment));
+        ExplainHistoricalPaymentCommand = new RelayCommand(param => ExplainHistoricalPayment(param as PaymentDisplayItem));
+        CompareWithCurrentRecalculationCommand = new RelayCommand(_ => CompareWithCurrentRecalculation());
+        CloseExplanationCommand = new RelayCommand(_ => CloseExplanation());
     }
 
     public ObservableCollection<PaymentDisplayItem> Payments { get; }
@@ -97,6 +106,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public RelayCommand DeletePaymentCommand { get; }
     public RelayCommand ConfirmDeletePaymentCommand { get; }
     public RelayCommand CancelDeletePaymentCommand { get; }
+    public RelayCommand ExplainPendingCommand { get; }
+    public RelayCommand ExplainHistoricalPaymentCommand { get; }
+    public RelayCommand CompareWithCurrentRecalculationCommand { get; }
+    public RelayCommand CloseExplanationCommand { get; }
 
     public PaymentDisplayItem? SelectedItem
     {
@@ -824,10 +837,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 bool isFuturePeriod = new DateTime(year, month, 1) > new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
                 if (charge.ExpensePaymentType == ExpensePaymentType.Variable
                     && !charge.RequiresExpenseReview
-                    && !charge.HasPreviousMonthChargeableInvoices
+                    && !charge.HasPeriodChargeableInvoices
                     && isFuturePeriod)
                 {
-                    ExpenseProposalInfoText = "Pago futuro sin facturas repercutibles del mes anterior; gastos propuestos en 0,00 €.";
+                    ExpenseProposalInfoText = "Pago futuro sin facturas repercutibles registradas en ese mes operativo; gastos propuestos en 0,00 €.";
                 }
             }
 
@@ -883,7 +896,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             var refStr = refFullMonthExpense.HasValue ? $"{refFullMonthExpense.Value:0.00} €" : "0.00 €";
             ExpenseReviewWarningText =
                 $"Cobertura contractual parcial en el mes anterior ({coveredDays}/{totalDays} días). " +
-                $"Referencia mes completo: {refStr} (solo orientativo; las facturas no incluyen fechas de consumo ni prueban ocupación real). " +
+                $"Referencia con facturas del mes operativo: {refStr} (solo orientativo; el mes operativo registrado no indica fechas de consumo, emisión ni pago bancario, ni prueba ocupación física real). " +
                 "Revisa e introduce el importe de gastos manualmente y confirma antes de guardar.";
         }
         else
@@ -1005,8 +1018,14 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public bool IsConfirmingDeletePayment
     {
         get => _isConfirmingDeletePayment;
-        set => SetProperty(ref _isConfirmingDeletePayment, value);
+        set
+        {
+            if (SetProperty(ref _isConfirmingDeletePayment, value))
+                OnPropertyChanged(nameof(IsMainContentEnabled));
+        }
     }
+
+    public bool IsMainContentEnabled => !IsConfirmingDeletePayment && !IsShowingExplanation;
 
     private PaymentDisplayItem? _paymentToDelete;
 
@@ -1039,6 +1058,103 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
         _paymentToDelete = null;
         IsConfirmingDeletePayment = false;
+    }
+
+    // ─── Charge Explanation (Read-Only, Offline) ─────────────────────────────
+
+    public bool IsShowingExplanation
+    {
+        get => _isShowingExplanation;
+        private set
+        {
+            if (SetProperty(ref _isShowingExplanation, value))
+                OnPropertyChanged(nameof(IsMainContentEnabled));
+        }
+    }
+
+    public string ExplanationTitle
+    {
+        get => _explanationTitle;
+        private set => SetProperty(ref _explanationTitle, value);
+    }
+
+    public string ExplanationText
+    {
+        get => _explanationText;
+        private set => SetProperty(ref _explanationText, value);
+    }
+
+    public ChargeExplanationResult? CurrentExplanation => _currentExplanation;
+
+    public bool CanCompareWithCurrentRecalculation =>
+        _currentExplanation != null &&
+        _currentExplanation.HasPersistedPayment &&
+        !_currentExplanation.IsRecalculationIncluded;
+
+    private static bool IsSpanishLanguage()
+    {
+        try
+        {
+            var lang = SettingsPersistence.LoadSettings().Language;
+            return !string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void ExplainPending(ComputedPendingPayment? pending)
+    {
+        if (pending == null) return;
+        ShowExplanation(pending.TenantId, pending.Year, pending.Month, includeCurrentRecalculation: false);
+    }
+
+    private void ExplainHistoricalPayment(PaymentDisplayItem? item)
+    {
+        if (item?.Payment == null) return;
+        ShowExplanation(item.Payment.TenantId, item.Payment.Year, item.Payment.Month, includeCurrentRecalculation: false);
+    }
+
+    private void CompareWithCurrentRecalculation()
+    {
+        if (_currentExplanation == null) return;
+        ShowExplanation(
+            _currentExplanation.TenantId,
+            _currentExplanation.Year,
+            _currentExplanation.Month,
+            includeCurrentRecalculation: true);
+    }
+
+    private void ShowExplanation(int tenantId, int year, int month, bool includeCurrentRecalculation)
+    {
+        var result = ChargeExplanationService.ExplainFromDb(
+            _db,
+            _currentPropertyId,
+            tenantId,
+            year,
+            month,
+            includeCurrentRecalculation);
+
+        var isSpanish = IsSpanishLanguage();
+        _currentExplanation = result;
+        ExplanationTitle = isSpanish
+            ? $"Explicación de cuota — {result.TenantName} ({year:0000}-{month:00})"
+            : $"Charge Explanation — {result.TenantName} ({year:0000}-{month:00})";
+        ExplanationText = ChargeExplanationFormatter.Format(result, isSpanish);
+        IsShowingExplanation = true;
+        OnPropertyChanged(nameof(CurrentExplanation));
+        OnPropertyChanged(nameof(CanCompareWithCurrentRecalculation));
+    }
+
+    private void CloseExplanation()
+    {
+        _currentExplanation = null;
+        ExplanationTitle = string.Empty;
+        ExplanationText = string.Empty;
+        IsShowingExplanation = false;
+        OnPropertyChanged(nameof(CurrentExplanation));
+        OnPropertyChanged(nameof(CanCompareWithCurrentRecalculation));
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────

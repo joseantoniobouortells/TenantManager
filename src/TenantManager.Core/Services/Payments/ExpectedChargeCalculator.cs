@@ -23,15 +23,19 @@ public sealed record ExpectedChargeResult(
     int PreviousMonthCoveredDays,
     int PreviousMonthTotalDays,
     string? ExpenseReviewNotice,
-    bool HasPreviousMonthChargeableInvoices,
+    bool HasPeriodChargeableInvoices,
     IReadOnlyList<ExpectedExpenseLine>? ExpenseLines = null);
 
 /// <summary>
 /// Centralized, pure, UI-independent calculator for expected monthly rent and expenses.
-/// Consumed by Payments, Dashboard, and AI Assistant to guarantee consistent calculation rules:
+/// Consumed by Payments, Dashboard, Charge Explanation, and AI Assistant to guarantee consistent calculation rules:
 /// - Date comparisons normalized to calendar dates (.Date / DateOnly) to avoid timezone/offset drift.
 /// - Contractual coverage in M determines whether a charge exists for month M (no phantom charges in gaps).
-/// - Contractual coverage in M-1 (Full, Partial, None) governs variable expenses without prorating.
+/// - Chargeable variable expense invoices are selected from the operational month M (year, month) without
+///   shifting to M-1; the invoice's (Year, Month) is the operational registration month and does not imply
+///   consumption dates, issue date, or bank payment date.
+/// - Contractual coverage in M-1 (Full, Partial, None) is retained as a protective guard against charging
+///   prior-consumption invoices to first-month, gap, or partial-stay tenants without prorating.
 /// - Category percentage overrides (including 0%) and chargeable flags are applied per property.
 /// - Residual FixedExpenseAmount is never added when ExpensePaymentType is Variable.
 /// - Per-invoice symmetric rounding (approved 07-12-2026): each attributed invoice share is rounded
@@ -108,26 +112,25 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: 0,
                 PreviousMonthTotalDays: 0,
                 ExpenseReviewNotice: null,
-                HasPreviousMonthChargeableInvoices: false,
+                HasPeriodChargeableInvoices: false,
                 ExpenseLines: Array.Empty<ExpectedExpenseLine>());
         }
 
         var prevCoverage = ContractCoverageEvaluator.EvaluatePreviousMonthCoverage(
             contract, contractExtensions, year, month);
 
-        var prevDate = new DateTime(year, month, 1).AddMonths(-1);
         var chargeableCategories = categories
             .Where(c => c.IsChargeable)
             .ToDictionary(c => c.Id, c => c.Name);
 
-        var prevInvoices = propertyInvoices
+        var periodInvoices = propertyInvoices
             .Where(i => i.PropertyId == contract.PropertyId
-                && i.Year == prevDate.Year
-                && i.Month == prevDate.Month
+                && i.Year == year
+                && i.Month == month
                 && chargeableCategories.ContainsKey(i.CategoryId))
             .ToList();
 
-        bool hasPrevInvoices = prevInvoices.Count > 0;
+        bool hasPeriodInvoices = periodInvoices.Count > 0;
 
         if (prevCoverage.Status == MonthCoverageStatus.None)
         {
@@ -140,13 +143,13 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: prevCoverage.CoveredDays,
                 PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
                 ExpenseReviewNotice: null,
-                HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+                HasPeriodChargeableInvoices: hasPeriodInvoices,
                 ExpenseLines: Array.Empty<ExpectedExpenseLine>());
         }
 
-        var lines = new List<ExpectedExpenseLine>(prevInvoices.Count);
+        var lines = new List<ExpectedExpenseLine>(periodInvoices.Count);
         decimal variableExpense = 0m;
-        foreach (var invoice in prevInvoices)
+        foreach (var invoice in periodInvoices)
         {
             var overridePct = contract.ExpenseOverrides?
                 .FirstOrDefault(o => o.CategoryId == invoice.CategoryId)?.Percentage;
@@ -178,7 +181,7 @@ public static class ExpectedChargeCalculator
                 PreviousMonthCoveredDays: prevCoverage.CoveredDays,
                 PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
                 ExpenseReviewNotice: notice,
-                HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+                HasPeriodChargeableInvoices: hasPeriodInvoices,
                 ExpenseLines: lines);
         }
 
@@ -191,7 +194,7 @@ public static class ExpectedChargeCalculator
             PreviousMonthCoveredDays: prevCoverage.CoveredDays,
             PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
             ExpenseReviewNotice: null,
-            HasPreviousMonthChargeableInvoices: hasPrevInvoices,
+            HasPeriodChargeableInvoices: hasPeriodInvoices,
             ExpenseLines: lines);
     }
 

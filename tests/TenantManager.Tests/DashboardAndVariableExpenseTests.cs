@@ -249,12 +249,12 @@ public class DashboardAndVariableExpenseTests : IDisposable
                 PaidDate = prevMonth.AddDays(1)
             });
 
-            // Previous-month invoices in Property One and Property Two
+            // Current operational-month invoices in Property One and Property Two
             seed.ExpenseInvoices.AddRange(
-                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catUtilities.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 100.00m },
-                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catInternet.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 40.00m },
-                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catTax.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 200.00m },
-                new ExpenseInvoice { PropertyId = prop2.Id, CategoryId = catUtilities.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 300.00m }
+                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catUtilities.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 100.00m },
+                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catInternet.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 40.00m },
+                new ExpenseInvoice { PropertyId = prop1.Id, CategoryId = catTax.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 200.00m },
+                new ExpenseInvoice { PropertyId = prop2.Id, CategoryId = catUtilities.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 300.00m }
             );
             seed.SaveChanges();
         }
@@ -326,9 +326,9 @@ public class DashboardAndVariableExpenseTests : IDisposable
             });
 
             seed.ExpenseInvoices.AddRange(
-                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catElectricity.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 100.00m },
-                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catWater.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 60.00m },
-                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catInsurance.Id, Year = prevMonth.Year, Month = prevMonth.Month, Amount = 200.00m }
+                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catElectricity.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 100.00m },
+                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catWater.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 60.00m },
+                new ExpenseInvoice { PropertyId = prop.Id, CategoryId = catInsurance.Id, Year = currentMonth.Year, Month = currentMonth.Month, Amount = 200.00m }
             );
             seed.SaveChanges();
         }
@@ -434,13 +434,13 @@ public class DashboardAndVariableExpenseTests : IDisposable
                 VariableExpensePercentage = 50m
             });
 
-            // Previous-month chargeable invoice: 111.52 -> 50% = 55.76
+            // Current operational-month chargeable invoice: 111.52 -> 50% = 55.76
             seed.ExpenseInvoices.Add(new ExpenseInvoice
             {
                 PropertyId = prop.Id,
                 CategoryId = catUtilities.Id,
-                Year = prevMonth.Year,
-                Month = prevMonth.Month,
+                Year = currentMonth.Year,
+                Month = currentMonth.Month,
                 Amount = 111.52m
             });
             seed.SaveChanges();
@@ -884,8 +884,8 @@ public class DashboardAndVariableExpenseTests : IDisposable
             {
                 PropertyId = propId,
                 CategoryId = cat.Id,
-                Year = prevMonth.Year,
-                Month = prevMonth.Month,
+                Year = currentMonth.Year,
+                Month = currentMonth.Month,
                 Amount = 120.00m
             });
             seed.SaveChanges();
@@ -976,8 +976,8 @@ public class DashboardAndVariableExpenseTests : IDisposable
             {
                 PropertyId = propId,
                 CategoryId = cat.Id,
-                Year = prevMonth.Year,
-                Month = prevMonth.Month,
+                Year = currentMonth.Year,
+                Month = currentMonth.Month,
                 Amount = 100.00m
             });
             seed.SaveChanges();

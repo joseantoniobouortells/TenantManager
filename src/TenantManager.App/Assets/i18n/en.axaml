@@ -300,4 +300,8 @@
     <system:String x:Key="PaymentSuggestedLabel">Suggested:</system:String>
     <system:String x:Key="ProposeExpensesButton">Propose expenses</system:String>
     <system:String x:Key="ApplySuggestedButton">Apply suggested</system:String>
+    <system:String x:Key="ExplainChargeButton">Explain</system:String>
+    <system:String x:Key="ExplainChargeTooltip">Explain charge calculation</system:String>
+    <system:String x:Key="CompareCurrentRecalculationButton">Compare with current recalculation</system:String>
+    <system:String x:Key="CloseButton">Close</system:String>
 </ResourceDictionary>
