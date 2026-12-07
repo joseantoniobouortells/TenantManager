@@ -7,7 +7,7 @@
              x:Class="TenantManager.App.Views.PaymentsView"
              x:CompileBindings="False">
     <Grid>
-        <DockPanel IsEnabled="{Binding !PaymentList.IsConfirmingDeletePayment}">
+        <DockPanel IsEnabled="{Binding PaymentList.IsMainContentEnabled}">
 
             <!-- Title -->
             <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0 0 0 24">
@@ -19,7 +19,11 @@
             <!-- EDIT FORM (shown when editing an existing record or registering a pending) -->
             <Border DockPanel.Dock="Top" Classes="Card" IsVisible="{Binding PaymentList.IsEditing}" Margin="0 0 0 16">
                 <StackPanel Spacing="16">
-                    <TextBlock Classes="H2" Text="{DynamicResource EditPaymentTitle}" Margin="0" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Classes="H2" Text="{DynamicResource NewPaymentTitle}" IsVisible="{Binding PaymentList.IsNewManualPayment}" Margin="0" />
+                        <TextBlock Classes="H2" Text="{DynamicResource CollectPaymentTitle}" IsVisible="{Binding PaymentList.IsRegisteringPending}" Margin="0" />
+                        <TextBlock Classes="H2" Text="{DynamicResource EditPaymentTitle}" IsVisible="{Binding PaymentList.IsEditingExisting}" Margin="0" />
+                    </StackPanel>
                     <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" Margin="0">
                         <!-- Col 1 -->
                         <StackPanel Grid.Column="0" Grid.Row="0" Margin="0 0 8 12">
@@ -63,14 +67,62 @@
                                 <Button Content="X" Command="{Binding PaymentList.ClearPaidDateCommand}" Classes="Action" Padding="8 4" ToolTip.Tip="{DynamicResource ClearDateTooltip}" />
                             </StackPanel>
                         </StackPanel>
+                        <StackPanel Grid.Column="1" Grid.Row="2" Margin="8 0 0 12" Spacing="6">
+                            <Border Background="{DynamicResource PeriodEditBackgroundBrush}" CornerRadius="6" Padding="10 6">
+                                <WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="{DynamicResource PaymentSubtotalLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" />
+                                    <TextBlock Text="{Binding PaymentList.EditSubtotal, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Margin="0 0 12 0" />
+                                    <TextBlock Text="{DynamicResource PaymentPriorBalanceLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" />
+                                    <TextBlock Text="{Binding PaymentList.EditPriorBalance, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Margin="0 0 12 0" />
+                                    <TextBlock Text="{DynamicResource PaymentCreditAppliedLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" IsVisible="{Binding PaymentList.HasCreditApplied}" />
+                                    <TextBlock Text="{Binding PaymentList.EditCreditAppliedAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" Margin="0 0 12 0" IsVisible="{Binding PaymentList.HasCreditApplied}" />
+                                    <TextBlock Text="{DynamicResource PaymentRemainingCreditLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" IsVisible="{Binding PaymentList.HasRemainingCredit}" />
+                                    <TextBlock Text="{Binding PaymentList.EditRemainingCreditAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" Margin="0 0 12 0" IsVisible="{Binding PaymentList.HasRemainingCredit}" />
+                                    <TextBlock Text="{DynamicResource PaymentSuggestedLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 4 0" />
+                                    <TextBlock Text="{Binding PaymentList.EditSuggestedPaidAmount, StringFormat='{}{0:F2} €'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" />
+                                </WrapPanel>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="{DynamicResource ProposeExpensesButton}" Command="{Binding PaymentList.ProposeExpensesCommand}" Classes="Action" Padding="8 4" FontSize="11" />
+                                <Button Content="{DynamicResource ApplySuggestedButton}" Command="{Binding PaymentList.ApplySuggestedPaidAmountCommand}" Classes="Action" Padding="8 4" FontSize="11" />
+                            </StackPanel>
+                        </StackPanel>
                     </Grid>
                     <StackPanel>
                         <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
                         <TextBox Text="{Binding PaymentList.EditNotes}" AcceptsReturn="True" Height="60" />
                     </StackPanel>
+                    <TextBlock Text="{Binding PaymentList.ExpenseProposalInfoText}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding PaymentList.HasExpenseProposalInfo}" />
+                    <TextBlock Text="{Binding PaymentList.SaveErrorMessage}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding PaymentList.HasSaveError}" />
+                    <Border Background="{DynamicResource PeriodEditBackgroundBrush}"
+                            BorderBrush="{DynamicResource DangerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12"
+                            IsVisible="{Binding PaymentList.RequiresExpenseReview}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding PaymentList.ExpenseReviewWarningText}"
+                                       Foreground="{DynamicResource DangerBrush}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap" />
+                            <CheckBox IsChecked="{Binding PaymentList.IsExpenseReviewConfirmed}"
+                                      Content="{DynamicResource ConfirmPartialExpenseReviewLabel}"
+                                      FontSize="12" />
+                        </StackPanel>
+                    </Border>
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelEditCommand}" Classes="Action" />
-                        <Button Content="{DynamicResource SavePaymentButton}" Command="{Binding PaymentList.SavePaymentCommand}" Classes="Primary" />
+                        <Button Content="{DynamicResource SavePaymentButton}" Command="{Binding PaymentList.SavePaymentCommand}" IsEnabled="{Binding PaymentList.CanSavePayment}" Classes="Primary" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -96,15 +148,26 @@
                                             <TextBlock Text="{Binding TenantName}" FontWeight="Bold" FontSize="13" />
                                             <TextBlock Text="{Binding MonthLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             <TextBlock Text="{Binding TotalExpected, StringFormat='{}{0:C}'}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" Margin="0 4 0 0" />
+                                            <TextBlock Text="{Binding ExpenseReviewNotice}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" MaxWidth="190" IsVisible="{Binding RequiresExpenseReview}" />
                                         </StackPanel>
-                                        <Button Grid.Column="1"
-                                                Content="{DynamicResource CollectButton}"
-                                                Command="{Binding $parent[UserControl].DataContext.PaymentList.RegisterPendingCommand}"
-                                                CommandParameter="{Binding}"
-                                                Classes="Primary"
-                                                VerticalAlignment="Center"
-                                                Margin="8 0 0 0"
-                                                Padding="10 6" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6" Margin="8 0 0 0">
+                                            <Button Content="{DynamicResource CollectButton}"
+                                                    Command="{Binding $parent[UserControl].DataContext.PaymentList.RegisterPendingCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Classes="Primary"
+                                                    HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Center"
+                                                    Padding="10 6" />
+                                            <Button Content="{DynamicResource ExplainChargeButton}"
+                                                    Command="{Binding $parent[UserControl].DataContext.PaymentList.ExplainPendingCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Classes="Action"
+                                                    ToolTip.Tip="{DynamicResource ExplainChargeTooltip}"
+                                                    HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Center"
+                                                    Padding="10 4"
+                                                    FontSize="11" />
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -143,7 +206,7 @@
                     </StackPanel>
                 </Button>
                 <TextBlock Grid.Column="7" Text="{DynamicResource PaidDateHeader}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="8" Text="" Width="40" />
+                <TextBlock Grid.Column="8" Text="" Width="76" />
             </Grid>
 
             <ListBox Classes="Table" ItemsSource="{Binding PaymentList.Payments}" SelectedItem="{Binding PaymentList.SelectedItem}" SelectionMode="Multiple" KeyDown="ListBox_KeyDown">
@@ -158,12 +221,18 @@
                             <TextBlock Grid.Column="5" Text="{Binding Payment.PaidAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="6" Text="{Binding Payment.Status, Converter={StaticResource PaymentStatusConverter}}" VerticalAlignment="Center" FontWeight="SemiBold" />
                             <TextBlock Grid.Column="7" Text="{Binding Payment.PaidDate, StringFormat='{}{0:d}'}" VerticalAlignment="Center" />
-                            <Button Grid.Column="8"
-                                    Command="{Binding $parent[UserControl].DataContext.PaymentList.DeletePaymentCommand}"
-                                    CommandParameter="{Binding}"
-                                    Classes="Action" Padding="4" Margin="4 0 0 0" ToolTip.Tip="{DynamicResource DeleteButton}" Cursor="Hand">
-                                <PathIcon Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" Width="14" Height="14" Foreground="{DynamicResource DangerBrush}" />
-                            </Button>
+                            <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button Command="{Binding $parent[UserControl].DataContext.PaymentList.ExplainHistoricalPaymentCommand}"
+                                        CommandParameter="{Binding}"
+                                        Classes="Action" Padding="6 4" FontSize="11" ToolTip.Tip="{DynamicResource ExplainChargeTooltip}" Cursor="Hand">
+                                    <TextBlock Text="?" FontWeight="Bold" />
+                                </Button>
+                                <Button Command="{Binding $parent[UserControl].DataContext.PaymentList.DeletePaymentCommand}"
+                                        CommandParameter="{Binding}"
+                                        Classes="Action" Padding="4" ToolTip.Tip="{DynamicResource DeleteButton}" Cursor="Hand">
+                                    <PathIcon Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" Width="14" Height="14" Foreground="{DynamicResource DangerBrush}" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -189,6 +258,50 @@
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelDeletePaymentCommand}" Classes="Action" />
                     </StackPanel>
                 </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Read-Only Charge Explanation Overlay -->
+        <Border Background="#A0000000" IsVisible="{Binding PaymentList.IsShowingExplanation}">
+            <Border Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Width="640"
+                    MaxHeight="560"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Padding="20">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="{Binding PaymentList.ExplanationTitle}"
+                               FontWeight="Bold"
+                               FontSize="16"
+                               TextWrapping="Wrap"
+                               Margin="0 0 0 12" />
+                    <StackPanel DockPanel.Dock="Bottom"
+                                Orientation="Horizontal"
+                                Spacing="10"
+                                HorizontalAlignment="Right"
+                                Margin="0 14 0 0">
+                        <Button Content="{DynamicResource CompareCurrentRecalculationButton}"
+                                Command="{Binding PaymentList.CompareWithCurrentRecalculationCommand}"
+                                IsVisible="{Binding PaymentList.CanCompareWithCurrentRecalculation}"
+                                Classes="Action" />
+                        <Button Content="{DynamicResource CloseButton}"
+                                Command="{Binding PaymentList.CloseExplanationCommand}"
+                                Classes="Primary" />
+                    </StackPanel>
+                    <Border Background="{DynamicResource PeriodEditBackgroundBrush}"
+                            CornerRadius="6"
+                            Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <SelectableTextBlock Text="{Binding PaymentList.ExplanationText}"
+                                                 TextWrapping="Wrap"
+                                                 FontSize="12" />
+                        </ScrollViewer>
+                    </Border>
+                </DockPanel>
             </Border>
         </Border>
     </Grid>

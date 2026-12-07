@@ -238,6 +238,7 @@
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding TenantName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="{Binding MonthLabel}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding ExpenseReviewNotice}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" IsVisible="{Binding RequiresExpenseReview}" />
                                                 </StackPanel>
                                                 
                                                 <TextBlock Grid.Column="2" Text="{Binding TotalExpected, StringFormat='{}{0:C}'}" Foreground="{DynamicResource DangerBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Margin="8 0 0 0" />

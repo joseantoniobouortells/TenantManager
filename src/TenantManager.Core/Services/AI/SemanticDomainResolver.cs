@@ -88,8 +88,9 @@ public static class SemanticDomainResolver
     }
 
     /// <summary>
-    /// Resolves both base rent and calculated expenses for a tenant in a specific billing month.
-    /// Variable expenses are computed by dividing active property bills by the count of occupied rooms.
+    /// Resolves both base rent and calculated expenses for a tenant in a specific billing month,
+    /// delegating to the centralized <see cref="TenantManager.Core.Services.Payments.ExpectedChargeCalculator"/>
+    /// for full parity with Payments and Dashboard.
     /// </summary>
     public static (decimal rent, decimal expense) GetRentAndExpenseForMonth(
         RentalContract contract, 
@@ -101,39 +102,12 @@ public static class SemanticDomainResolver
         List<ExpenseInvoice> allExpenses, 
         List<ExpenseCategory> categories)
     {
-        var targetDateStart = new DateTimeOffset(new DateTime(year, month, 1));
-        var targetDateEnd = targetDateStart.AddMonths(1).AddDays(-1);
+        var result = TenantManager.Core.Services.Payments.ExpectedChargeCalculator.CalculateForContractMonth(
+            contract, extensions, year, month, allExpenses, categories);
 
-        var activeExtension = extensions
-            .Where(e => e.RentalContractId == contract.Id && e.StartDate <= targetDateEnd && (!e.EndDate.HasValue || e.EndDate.Value >= targetDateStart))
-            .OrderByDescending(e => e.StartDate)
-            .FirstOrDefault();
+        if (result == null)
+            return (0m, 0m);
 
-        decimal rent = activeExtension != null ? activeExtension.MonthlyRent : contract.MonthlyRent;
-        ExpensePaymentType expenseType = activeExtension != null ? activeExtension.ExpensePaymentType : contract.ExpensePaymentType;
-        decimal fixedExpenseAmount = activeExtension != null ? activeExtension.FixedExpenseAmount : contract.FixedExpenseAmount;
-
-        if (expenseType == ExpensePaymentType.Fixed)
-        {
-            return (rent, fixedExpenseAmount);
-        }
-
-        // Variable expense calculation
-        var chargeableCategoryIds = categories.Where(c => c.IsChargeable).Select(c => c.Id).ToList();
-        var totalExpense = allExpenses
-            .Where(i => i.Year == year && i.Month == month && i.PropertyId == contract.PropertyId && chargeableCategoryIds.Contains(i.CategoryId))
-            .Sum(i => i.Amount);
-
-        var targetDate = new DateTimeOffset(new DateTime(year, month, 1));
-        var occupiedRoomsCount = allContracts
-            .Where(c => c.PropertyId == contract.PropertyId)
-            .ToList()
-            .Where(c => c.StartDate <= targetDate && (c.EndDate == null || c.EndDate >= targetDate))
-            .Select(c => c.RoomId)
-            .Distinct()
-            .Count();
-
-        var variableExpense = occupiedRoomsCount > 0 ? totalExpense / occupiedRoomsCount : 0m;
-        return (rent, fixedExpenseAmount + variableExpense);
+        return (result.ExpectedRentAmount, result.ExpectedExpenseAmount);
     }
 }

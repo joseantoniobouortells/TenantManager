@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.Core.Services.AI;
 using TenantManager.App.Domain;
+using TenantManager.Evaluation.Models;
 
 namespace TenantManager.Evaluation;
 
@@ -44,19 +46,75 @@ public class ExecutionObserver : IAssistantExecutionObserver
 public class Evaluator
 {
     private readonly string _endpoint;
-    private readonly string _model;
+    private readonly List<string> _models;
     
-    public Evaluator(string endpoint, string model)
+    public Evaluator(string endpoint, List<string> models)
     {
         _endpoint = endpoint;
-        _model = model;
+        _models = models;
     }
 
-    public async Task<int> RunLiveAsync()
+    public async Task<int> RunAllModelsAsync()
+    {
+        var results = new List<EvaluationResult>();
+
+        for (int i = 0; i < _models.Count; i++)
+        {
+            var model = _models[i];
+
+            if (i > 0)
+            {
+                Console.WriteLine("\n[Safety Cooldown] Waiting 3 seconds to let LM Studio release memory...");
+                GC.Collect();
+                await Task.Delay(3000);
+            }
+
+            Console.WriteLine($"\n=======================================================");
+            Console.WriteLine($"Evaluating Model [{i + 1}/{_models.Count}]: {model}");
+            Console.WriteLine($"=======================================================");
+
+            var result = await EvaluateModelAsync(model);
+            results.Add(result);
+        }
+        
+        GenerateSummary(results);
+        return results.Any(r => r.Failed > 0) ? 1 : 0;
+    }
+
+    private void GenerateSummary(List<EvaluationResult> results)
+    {
+        Console.WriteLine("\n=========================================================================================");
+        Console.WriteLine("                             AI EVALUATION SUMMARY & RANKING                             ");
+        Console.WriteLine("=========================================================================================");
+        Console.WriteLine($"{"Model",-35} | {"Passed",-7} | {"Failed",-7} | {"Total",-6} | {"Success",-8} | {"Time",-8}");
+        Console.WriteLine(new string('-', 89));
+
+        var sorted = results
+            .OrderByDescending(r => r.SuccessRate)
+            .ThenBy(r => r.ExecutionTimeMs)
+            .ToList();
+
+        foreach (var r in sorted)
+        {
+            double seconds = r.ExecutionTimeMs / 1000.0;
+            Console.WriteLine($"{r.ModelId,-35} | {r.Passed,-7} | {r.Failed,-7} | {r.Total,-6} | {r.SuccessRate,6:F1}% | {seconds,6:F1}s");
+        }
+
+        Console.WriteLine(new string('-', 89));
+
+        var best = sorted.FirstOrDefault();
+        if (best != null)
+        {
+            Console.WriteLine($"🏆 Best Performer: {best.ModelId} ({best.SuccessRate:F1}% passed in {best.ExecutionTimeMs / 1000.0:F1}s)");
+        }
+        Console.WriteLine("=========================================================================================\n");
+    }
+
+    private async Task<EvaluationResult> EvaluateModelAsync(string model)
     {
         Console.WriteLine($"Running live evaluation against endpoint: {_endpoint}");
+        var sw = Stopwatch.StartNew();
         
-        // Setup SQLite memory DB and apply deterministic fixture
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlite("Data Source=:memory:")
             .Options;
@@ -67,8 +125,7 @@ public class Evaluator
         
         await LoadFixtureAsync(db, "evaluation/data/deterministic-fixture.json");
         
-        // Configure SettingsPersistence with the endpoint and model
-        SettingsPersistence.SaveSettings(new AppSettings { IsAiEnabled = true, AiEndpoint = _endpoint, AiModelName = _model });
+        SettingsPersistence.SaveSettings(new AppSettings { IsAiEnabled = true, AiEndpoint = _endpoint, AiModelName = model });
 
         var client = new LocalAiClient();
         var observer = new ExecutionObserver();
@@ -98,7 +155,6 @@ public class Evaluator
                 Console.WriteLine($"\nRunning scenario: {scenario.Id} ({scenario.Language})");
                 var context = new AssistantContext();
                 
-                // Process ReferenceDate for clock
                 DateTimeOffset referenceDate = DateTimeOffset.Now;
                 if (!string.IsNullOrEmpty(scenario.ReferenceDate) && DateTimeOffset.TryParse(scenario.ReferenceDate, out var dt))
                 {
@@ -112,7 +168,7 @@ public class Evaluator
                     
                     try
                     {
-                        var (answer, isEs) = await aiService.ResolveIntentAndGetDataAsync(message.Text, context, propertyId: 1);
+                        var (answer, isEs) = await aiService.ResolveIntentAndGetDataAsync(message.Text, context, propertyId: 1, clock: () => referenceDate);
                         
                         var errors = Evaluator.AssertOutcome(message.Expected, observer, answer);
                         if (errors.Any())
@@ -133,8 +189,15 @@ public class Evaluator
                     }
                     catch (InvalidOperationException ex) when (ex.Message == "AI_OFFLINE")
                     {
-                        Console.WriteLine($"    [FATAL] LM Studio is offline or unreachable.");
-                        return 2;
+                        Console.WriteLine($"    [FATAL] LM Studio is offline or unreachable for model '{model}'.");
+                        sw.Stop();
+                        return new EvaluationResult
+                        {
+                            ModelId = model,
+                            Passed = passed,
+                            Failed = failed + 1,
+                            ExecutionTimeMs = sw.ElapsedMilliseconds
+                        };
                     }
                     catch (Exception ex)
                     {
@@ -145,14 +208,19 @@ public class Evaluator
             }
         }
         
-        Console.WriteLine($"\nLive evaluation complete. Passed: {passed}, Failed: {failed}");
-        return failed > 0 ? 1 : 0;
+        sw.Stop();
+        Console.WriteLine($"\nEvaluation complete for {model}. Passed: {passed}, Failed: {failed} ({sw.ElapsedMilliseconds / 1000.0:F1}s)");
+        return new EvaluationResult
+        {
+            ModelId = model,
+            Passed = passed,
+            Failed = failed,
+            ExecutionTimeMs = sw.ElapsedMilliseconds
+        };
     }
     
     private async Task LoadFixtureAsync(AppDbContext db, string path)
     {
-        // For simplicity, we create dummy records if needed, but wait! The user rule says we have to load deterministic-fixture.json.
-        // We will parse it and insert entities.
         var json = await File.ReadAllTextAsync(path);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -217,7 +285,6 @@ public class Evaluator
                     Amount = e.GetProperty("amount").GetDecimal()
                 });
         }
-        // Save to auto-generate IDs or disable IDENTITY
         await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF;");
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = ON;");

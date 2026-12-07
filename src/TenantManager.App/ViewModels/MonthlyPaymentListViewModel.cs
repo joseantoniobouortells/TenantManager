@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.App.ViewModels;
 
@@ -26,16 +27,30 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private bool _isEditing;
     private bool _isRegisteringPending;
     private bool _isNewManualPayment;
+    private bool _isLoadingForm;
+    private bool _isAutoUpdatingPaidAmount;
+    private bool _isPaidAmountManuallyEdited;
     private Tenant? _editSelectedTenant;
     private decimal _editYear;
     private decimal _editMonth;
     private decimal _editExpectedRentAmount;
     private decimal _editExpectedExpenseAmount;
     private decimal _editPaidAmount;
-    private PaymentStatus _editStatus;
+    private PaymentStatus _editStatus = PaymentStatus.Paid;
     private DateTimeOffset? _editPaidDate;
     private string? _editNotes;
     private ComputedPendingPayment? _pendingBeingRegistered;
+    private bool _requiresExpenseReview;
+    private bool _isExpenseReviewConfirmed;
+    private string _expenseReviewWarningText = string.Empty;
+    private decimal? _referenceFullMonthExpenseAmount;
+    private decimal _editPriorBalance;
+    private string _saveErrorMessage = string.Empty;
+    private string _expenseProposalInfoText = string.Empty;
+    private bool _isShowingExplanation;
+    private string _explanationTitle = string.Empty;
+    private string _explanationText = string.Empty;
+    private ChargeExplanationResult? _currentExplanation;
 
     private int _currentPropertyId;
 
@@ -61,10 +76,17 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         ClearPaidDateCommand = new RelayCommand(_ => EditPaidDate = null);
         RegisterPendingCommand = new RelayCommand(param => StartRegisterPending(param as ComputedPendingPayment));
         NewPaymentCommand = new RelayCommand(_ => StartNewPayment());
+        ProposeExpensesCommand = new RelayCommand(_ => ProposeExpenses());
+        ApplySuggestedPaidAmountCommand = new RelayCommand(_ => ApplySuggestedPaidAmount());
 
         DeletePaymentCommand = new RelayCommand(param => DeletePayment(param));
         ConfirmDeletePaymentCommand = new RelayCommand(_ => ConfirmDeletePayment());
         CancelDeletePaymentCommand = new RelayCommand(_ => CancelDeletePayment());
+
+        ExplainPendingCommand = new RelayCommand(param => ExplainPending(param as ComputedPendingPayment));
+        ExplainHistoricalPaymentCommand = new RelayCommand(param => ExplainHistoricalPayment(param as PaymentDisplayItem));
+        CompareWithCurrentRecalculationCommand = new RelayCommand(_ => CompareWithCurrentRecalculation());
+        CloseExplanationCommand = new RelayCommand(_ => CloseExplanation());
     }
 
     public ObservableCollection<PaymentDisplayItem> Payments { get; }
@@ -79,9 +101,15 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public RelayCommand ClearPaidDateCommand { get; }
     public RelayCommand RegisterPendingCommand { get; }
     public RelayCommand NewPaymentCommand { get; }
+    public RelayCommand ProposeExpensesCommand { get; }
+    public RelayCommand ApplySuggestedPaidAmountCommand { get; }
     public RelayCommand DeletePaymentCommand { get; }
     public RelayCommand ConfirmDeletePaymentCommand { get; }
     public RelayCommand CancelDeletePaymentCommand { get; }
+    public RelayCommand ExplainPendingCommand { get; }
+    public RelayCommand ExplainHistoricalPaymentCommand { get; }
+    public RelayCommand CompareWithCurrentRecalculationCommand { get; }
+    public RelayCommand CloseExplanationCommand { get; }
 
     public PaymentDisplayItem? SelectedItem
     {
@@ -99,20 +127,34 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsEditingExisting));
+        }
     }
 
     public bool IsRegisteringPending
     {
         get => _isRegisteringPending;
-        set => SetProperty(ref _isRegisteringPending, value);
+        set
+        {
+            if (SetProperty(ref _isRegisteringPending, value))
+                OnPropertyChanged(nameof(IsEditingExisting));
+        }
     }
 
     public bool IsNewManualPayment
     {
         get => _isNewManualPayment;
-        set => SetProperty(ref _isNewManualPayment, value);
+        set
+        {
+            if (SetProperty(ref _isNewManualPayment, value))
+                OnPropertyChanged(nameof(IsEditingExisting));
+        }
     }
+
+    public bool IsEditingExisting => IsEditing && !IsRegisteringPending && !IsNewManualPayment;
 
     public bool HasPendingPayments => PendingPayments.Count > 0;
 
@@ -137,37 +179,153 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public Tenant? EditSelectedTenant
     {
         get => _editSelectedTenant;
-        set => SetProperty(ref _editSelectedTenant, value);
+        set
+        {
+            if (SetProperty(ref _editSelectedTenant, value))
+            {
+                SaveErrorMessage = string.Empty;
+                if (!_isLoadingForm)
+                {
+                    RefreshEditPriorBalance();
+                    if (IsNewManualPayment)
+                        ApplyNewPaymentProposal();
+                }
+            }
+        }
     }
 
     public decimal EditYear
     {
         get => _editYear;
-        set => SetProperty(ref _editYear, value);
+        set
+        {
+            if (SetProperty(ref _editYear, value))
+            {
+                SaveErrorMessage = string.Empty;
+                if (!_isLoadingForm && IsNewManualPayment)
+                {
+                    ReloadTenantsForNewPaymentPeriod();
+                    ApplyNewPaymentProposal();
+                }
+            }
+        }
     }
 
     public decimal EditMonth
     {
         get => _editMonth;
-        set => SetProperty(ref _editMonth, value);
+        set
+        {
+            if (SetProperty(ref _editMonth, value))
+            {
+                SaveErrorMessage = string.Empty;
+                if (!_isLoadingForm && IsNewManualPayment)
+                {
+                    ReloadTenantsForNewPaymentPeriod();
+                    ApplyNewPaymentProposal();
+                }
+            }
+        }
     }
 
     public decimal EditExpectedRentAmount
     {
         get => _editExpectedRentAmount;
-        set => SetProperty(ref _editExpectedRentAmount, value);
+        set
+        {
+            if (SetProperty(ref _editExpectedRentAmount, value))
+            {
+                NotifyBreakdownChanged();
+                if (!_isLoadingForm && _editingPayment == null && !_isPaidAmountManuallyEdited)
+                    SetEditPaidAmountProgrammatically(EditSuggestedPaidAmount);
+            }
+        }
     }
 
     public decimal EditExpectedExpenseAmount
     {
         get => _editExpectedExpenseAmount;
-        set => SetProperty(ref _editExpectedExpenseAmount, value);
+        set
+        {
+            if (SetProperty(ref _editExpectedExpenseAmount, value))
+            {
+                NotifyBreakdownChanged();
+                if (!_isLoadingForm && _editingPayment == null && !_isPaidAmountManuallyEdited)
+                    SetEditPaidAmountProgrammatically(EditSuggestedPaidAmount);
+            }
+        }
+    }
+
+    public decimal EditSubtotal => EditExpectedRentAmount + EditExpectedExpenseAmount;
+
+    public decimal EditPriorBalance
+    {
+        get => _editPriorBalance;
+        private set
+        {
+            if (SetProperty(ref _editPriorBalance, value))
+                NotifyBreakdownChanged();
+        }
+    }
+
+    private TenantBalanceBreakdown CurrentBreakdown =>
+        TenantBalanceCalculator.CalculateBreakdown(
+            EditExpectedRentAmount, EditExpectedExpenseAmount, EditPriorBalance);
+
+    public decimal EditCreditAppliedAmount => CurrentBreakdown.CreditAppliedAmount;
+    public decimal EditRemainingCreditAmount => CurrentBreakdown.RemainingCreditAmount;
+    public bool HasCreditApplied => EditCreditAppliedAmount > 0m;
+    public bool HasRemainingCredit => EditRemainingCreditAmount > 0m;
+    public decimal EditSuggestedPaidAmount => CurrentBreakdown.SuggestedPaidAmount;
+
+    private void NotifyBreakdownChanged()
+    {
+        OnPropertyChanged(nameof(EditSubtotal));
+        OnPropertyChanged(nameof(EditCreditAppliedAmount));
+        OnPropertyChanged(nameof(EditRemainingCreditAmount));
+        OnPropertyChanged(nameof(HasCreditApplied));
+        OnPropertyChanged(nameof(HasRemainingCredit));
+        OnPropertyChanged(nameof(EditSuggestedPaidAmount));
+    }
+
+    private void RefreshEditPriorBalance()
+    {
+        int? beforeYear = EditYear > 2000 ? (int)EditYear : null;
+        int? beforeMonth = EditMonth >= 1 && EditMonth <= 12 ? (int)EditMonth : null;
+
+        EditPriorBalance = EditSelectedTenant != null
+            ? GetTenantBalance(
+                EditSelectedTenant.Id,
+                excludePaymentId: _editingPayment?.Id,
+                beforeYear: beforeYear,
+                beforeMonth: beforeMonth)
+            : 0m;
     }
 
     public decimal EditPaidAmount
     {
         get => _editPaidAmount;
-        set => SetProperty(ref _editPaidAmount, value);
+        set
+        {
+            if (SetProperty(ref _editPaidAmount, value))
+            {
+                if (!_isLoadingForm && !_isAutoUpdatingPaidAmount)
+                    _isPaidAmountManuallyEdited = true;
+            }
+        }
+    }
+
+    private void SetEditPaidAmountProgrammatically(decimal amount)
+    {
+        _isAutoUpdatingPaidAmount = true;
+        try
+        {
+            EditPaidAmount = amount;
+        }
+        finally
+        {
+            _isAutoUpdatingPaidAmount = false;
+        }
     }
 
     public PaymentStatus EditStatus
@@ -177,21 +335,25 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             if (SetProperty(ref _editStatus, value))
             {
-                decimal balance = EditSelectedTenant != null ? GetTenantBalance(EditSelectedTenant.Id) : 0m;
-                decimal expectedTotal = EditExpectedRentAmount + EditExpectedExpenseAmount;
+                if (!_isLoadingForm && _editingPayment == null && !_isPaidAmountManuallyEdited)
+                {
+                    RefreshEditPriorBalance();
+                    decimal expectedTotal = EditSubtotal;
+                    decimal suggested = EditSuggestedPaidAmount;
 
-                if (value == PaymentStatus.Paid)
-                {
-                    EditPaidAmount = expectedTotal - balance;
-                    if (EditPaidDate == null)
-                        EditPaidDate = DateTimeOffset.Now;
-                }
-                else if (value == PaymentStatus.Partial)
-                {
-                    if (EditPaidAmount == 0 || EditPaidAmount == expectedTotal)
-                        EditPaidAmount = expectedTotal - balance;
-                    if (EditPaidDate == null)
-                        EditPaidDate = DateTimeOffset.Now;
+                    if (value == PaymentStatus.Paid)
+                    {
+                        SetEditPaidAmountProgrammatically(suggested);
+                        if (EditPaidDate == null)
+                            EditPaidDate = DateTimeOffset.Now;
+                    }
+                    else if (value == PaymentStatus.Partial)
+                    {
+                        if (EditPaidAmount == 0 || EditPaidAmount == expectedTotal)
+                            SetEditPaidAmountProgrammatically(suggested);
+                        if (EditPaidDate == null)
+                            EditPaidDate = DateTimeOffset.Now;
+                    }
                 }
                 OnPropertyChanged(nameof(IsPaidAmountEnabled));
             }
@@ -211,6 +373,64 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         get => _editNotes;
         set => SetProperty(ref _editNotes, value);
     }
+
+    public string SaveErrorMessage
+    {
+        get => _saveErrorMessage;
+        private set
+        {
+            if (SetProperty(ref _saveErrorMessage, value))
+                OnPropertyChanged(nameof(HasSaveError));
+        }
+    }
+
+    public bool HasSaveError => !string.IsNullOrWhiteSpace(SaveErrorMessage);
+
+    public string ExpenseProposalInfoText
+    {
+        get => _expenseProposalInfoText;
+        private set
+        {
+            if (SetProperty(ref _expenseProposalInfoText, value))
+                OnPropertyChanged(nameof(HasExpenseProposalInfo));
+        }
+    }
+
+    public bool HasExpenseProposalInfo => !string.IsNullOrWhiteSpace(ExpenseProposalInfoText);
+
+    public bool RequiresExpenseReview
+    {
+        get => _requiresExpenseReview;
+        private set
+        {
+            if (SetProperty(ref _requiresExpenseReview, value))
+                OnPropertyChanged(nameof(CanSavePayment));
+        }
+    }
+
+    public bool IsExpenseReviewConfirmed
+    {
+        get => _isExpenseReviewConfirmed;
+        set
+        {
+            if (SetProperty(ref _isExpenseReviewConfirmed, value))
+                OnPropertyChanged(nameof(CanSavePayment));
+        }
+    }
+
+    public string ExpenseReviewWarningText
+    {
+        get => _expenseReviewWarningText;
+        private set => SetProperty(ref _expenseReviewWarningText, value);
+    }
+
+    public decimal? ReferenceFullMonthExpenseAmount
+    {
+        get => _referenceFullMonthExpenseAmount;
+        private set => SetProperty(ref _referenceFullMonthExpenseAmount, value);
+    }
+
+    public bool CanSavePayment => !RequiresExpenseReview || IsExpenseReviewConfirmed;
 
     // ─── Load ────────────────────────────────────────────────────────────────
 
@@ -256,6 +476,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             .ToHashSet();
 
         var contracts = _db.RentalContracts
+            .Include(c => c.ExpenseOverrides)
             .Where(c => c.PropertyId == _currentPropertyId)
             .ToList();
 
@@ -263,6 +484,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         var extensions = _db.RentalContractExtensions
             .Where(e => contractIds.Contains(e.RentalContractId))
             .ToList();
+        var propertyInvoices = _db.ExpenseInvoices
+            .Where(i => i.PropertyId == _currentPropertyId)
+            .ToList();
+        var allCategories = _db.ExpenseCategories.ToList();
 
         var pending = new List<ComputedPendingPayment>();
 
@@ -304,19 +529,24 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 // Skip months that already have a Paid/Partial record
                 if (!paidMonths.Contains((contract.TenantId, year, month)))
                 {
-                    var contractInfo = GetContractForTenantMonth(contract.TenantId, year, month, contracts, extensions);
-                    if (contractInfo.HasValue)
+                    var charge = ExpectedChargeCalculator.CalculateForContractMonth(
+                        contract, contractExtensions, year, month, propertyInvoices, allCategories);
+                    if (charge != null)
                     {
-                        var (rent, expense, _) = contractInfo.Value;
                         pending.Add(new ComputedPendingPayment
                         {
                             TenantId = contract.TenantId,
                             TenantName = tenantLookup.TryGetValue(contract.TenantId, out var name) ? name : $"(id={contract.TenantId})",
                             Year = year,
                             Month = month,
-                            ExpectedRentAmount = rent,
-                            ExpectedExpenseAmount = expense,
-                            ContractId = contract.Id
+                            ExpectedRentAmount = charge.ExpectedRentAmount,
+                            ExpectedExpenseAmount = charge.ExpectedExpenseAmount,
+                            ContractId = contract.Id,
+                            RequiresExpenseReview = charge.RequiresExpenseReview,
+                            ReferenceFullMonthExpenseAmount = charge.ReferenceFullMonthExpenseAmount,
+                            PreviousMonthCoveredDays = charge.PreviousMonthCoveredDays,
+                            PreviousMonthTotalDays = charge.PreviousMonthTotalDays,
+                            ExpenseReviewNotice = charge.ExpenseReviewNotice
                         });
                     }
                 }
@@ -393,67 +623,105 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Register pending payment ────────────────────────────────────────────
 
-    private decimal GetTenantBalance(int tenantId)
+    public decimal GetTenantBalance(
+        int tenantId,
+        int? excludePaymentId = null,
+        int? beforeYear = null,
+        int? beforeMonth = null)
     {
-        var payments = _db.MonthlyPayments.Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId).ToList();
-        var totalExpected = payments.Sum(p => p.ExpectedRentAmount + p.ExpectedExpenseAmount);
-        var totalPaid = payments.Sum(p => p.PaidAmount);
-        return totalPaid - totalExpected;
+        var payments = _db.MonthlyPayments
+            .Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId)
+            .ToList();
+        return TenantBalanceCalculator.CalculateBalance(
+            payments, tenantId, _currentPropertyId, excludePaymentId, beforeYear, beforeMonth);
     }
 
     private void StartRegisterPending(ComputedPendingPayment? pending)
     {
         if (pending == null) return;
 
-        _pendingBeingRegistered = pending;
-        _editingPayment = null;
+        _isLoadingForm = true;
+        try
+        {
+            _pendingBeingRegistered = pending;
+            _editingPayment = null;
+            _isPaidAmountManuallyEdited = false;
+            SaveErrorMessage = string.Empty;
+            ExpenseProposalInfoText = string.Empty;
 
-        LoadAvailableTenants(pending.TenantId);
-        EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == pending.TenantId);
-        EditYear = pending.Year;
-        EditMonth = pending.Month;
-        EditExpectedRentAmount = pending.ExpectedRentAmount;
-        EditExpectedExpenseAmount = pending.ExpectedExpenseAmount;
-        
-        decimal balance = GetTenantBalance(pending.TenantId);
-        EditPaidAmount = (pending.ExpectedRentAmount + pending.ExpectedExpenseAmount) - balance;
-        
-        _editStatus = PaymentStatus.Paid;
-        OnPropertyChanged(nameof(EditStatus));
-        OnPropertyChanged(nameof(IsPaidAmountEnabled));
-        
-        EditPaidDate = DateTimeOffset.Now;
-        EditNotes = null;
-        IsRegisteringPending = true;
-        IsNewManualPayment = false;
-        IsEditing = true;
+            EditYear = pending.Year;
+            EditMonth = pending.Month;
+            LoadAvailableTenants(pending.TenantId);
+            EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == pending.TenantId);
+            EditExpectedRentAmount = pending.ExpectedRentAmount;
+            EditExpectedExpenseAmount = pending.ExpectedExpenseAmount;
+
+            RefreshEditPriorBalance();
+            EditPaidAmount = EditSuggestedPaidAmount;
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = DateTimeOffset.Now;
+            EditNotes = null;
+
+            ApplyPartialCoverageReviewState(
+                pending.RequiresExpenseReview,
+                pending.ReferenceFullMonthExpenseAmount,
+                pending.PreviousMonthCoveredDays,
+                pending.PreviousMonthTotalDays);
+
+            IsRegisteringPending = true;
+            IsNewManualPayment = false;
+            IsEditing = true;
+            NotifyBreakdownChanged();
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── New manual payment ──────────────────────────────────────────────────
 
     private void StartNewPayment()
     {
-        _pendingBeingRegistered = null;
-        _editingPayment = null;
+        _isLoadingForm = true;
+        try
+        {
+            _pendingBeingRegistered = null;
+            _editingPayment = null;
+            _isPaidAmountManuallyEdited = false;
+            SaveErrorMessage = string.Empty;
+            ExpenseProposalInfoText = string.Empty;
+            ApplyPartialCoverageReviewState(false, null, 0, 0);
 
-        LoadAvailableTenants(null);
-        EditSelectedTenant = null;
-        EditYear = DateTime.Today.Year;
-        EditMonth = DateTime.Today.Month;
-        EditExpectedRentAmount = 0;
-        EditExpectedExpenseAmount = 0;
-        
-        _editStatus = PaymentStatus.Paid;
-        OnPropertyChanged(nameof(EditStatus));
-        OnPropertyChanged(nameof(IsPaidAmountEnabled));
-        
-        EditPaidAmount = 0;
-        EditPaidDate = DateTimeOffset.Now;
-        EditNotes = null;
-        
-        IsRegisteringPending = false;
-        IsNewManualPayment = true;
-        IsEditing = true;
+            EditYear = DateTime.Today.Year;
+            EditMonth = DateTime.Today.Month;
+            LoadAvailableTenants(null);
+            EditSelectedTenant = null;
+            EditExpectedRentAmount = 0;
+            EditExpectedExpenseAmount = 0;
+            EditPriorBalance = 0;
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidAmount = 0;
+            EditPaidDate = DateTimeOffset.Now;
+            EditNotes = null;
+
+            IsRegisteringPending = false;
+            IsNewManualPayment = true;
+            IsEditing = true;
+            NotifyBreakdownChanged();
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── Edit existing payment ───────────────────────────────────────────────
@@ -462,21 +730,179 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
         if (SelectedItem == null) return;
 
-        _editingPayment = SelectedItem.Payment;
-        _pendingBeingRegistered = null;
-        LoadAvailableTenants(_editingPayment.TenantId);
-        EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == _editingPayment.TenantId);
-        EditYear = _editingPayment.Year;
-        EditMonth = _editingPayment.Month;
-        EditExpectedRentAmount = _editingPayment.ExpectedRentAmount;
-        EditExpectedExpenseAmount = _editingPayment.ExpectedExpenseAmount;
-        EditPaidAmount = _editingPayment.PaidAmount;
-        EditStatus = _editingPayment.Status;
-        EditPaidDate = _editingPayment.PaidDate is DateTime pd ? new DateTimeOffset(pd) : null;
-        EditNotes = _editingPayment.Notes;
-        IsRegisteringPending = false;
-        IsNewManualPayment = false;
-        IsEditing = true;
+        _isLoadingForm = true;
+        try
+        {
+            _editingPayment = SelectedItem.Payment;
+            _pendingBeingRegistered = null;
+            _isPaidAmountManuallyEdited = false;
+            SaveErrorMessage = string.Empty;
+            ExpenseProposalInfoText = string.Empty;
+            ApplyPartialCoverageReviewState(false, null, 0, 0);
+
+            EditYear = _editingPayment.Year;
+            EditMonth = _editingPayment.Month;
+            LoadAvailableTenants(_editingPayment.TenantId);
+            EditSelectedTenant = AvailableTenants.FirstOrDefault(t => t.Id == _editingPayment.TenantId);
+            EditExpectedRentAmount = _editingPayment.ExpectedRentAmount;
+            EditExpectedExpenseAmount = _editingPayment.ExpectedExpenseAmount;
+            EditPaidAmount = _editingPayment.PaidAmount;
+            RefreshEditPriorBalance();
+
+            _editStatus = _editingPayment.Status;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = _editingPayment.PaidDate is DateTime pd ? new DateTimeOffset(pd) : null;
+            EditNotes = _editingPayment.Notes;
+            IsRegisteringPending = false;
+            IsNewManualPayment = false;
+            IsEditing = true;
+            NotifyBreakdownChanged();
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
+    }
+
+    // ─── Assisted actions (Issue #3) ─────────────────────────────────────────
+
+    private void ReloadTenantsForNewPaymentPeriod()
+    {
+        var previousTenantId = EditSelectedTenant?.Id;
+        _isLoadingForm = true;
+        try
+        {
+            LoadAvailableTenants(null);
+            EditSelectedTenant = previousTenantId.HasValue
+                ? AvailableTenants.FirstOrDefault(t => t.Id == previousTenantId.Value)
+                : null;
+            RefreshEditPriorBalance();
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
+    }
+
+    private void ApplyNewPaymentProposal()
+    {
+        ExpenseProposalInfoText = string.Empty;
+        if (EditSelectedTenant == null || _currentPropertyId == 0)
+        {
+            ApplyPartialCoverageReviewState(false, null, 0, 0);
+            if (!_isPaidAmountManuallyEdited)
+            {
+                _isLoadingForm = true;
+                try
+                {
+                    EditExpectedRentAmount = 0m;
+                    EditExpectedExpenseAmount = 0m;
+                    SetEditPaidAmountProgrammatically(0m);
+                    NotifyBreakdownChanged();
+                }
+                finally
+                {
+                    _isLoadingForm = false;
+                }
+            }
+            return;
+        }
+
+        int year = (int)EditYear;
+        int month = (int)EditMonth;
+        var charge = ComputeExpectedChargeForTenantMonth(EditSelectedTenant.Id, year, month);
+
+        _isLoadingForm = true;
+        try
+        {
+            if (charge == null)
+            {
+                // Do not invent obligations when no contract covers the selected period
+                EditExpectedRentAmount = 0m;
+                EditExpectedExpenseAmount = 0m;
+                ApplyPartialCoverageReviewState(false, null, 0, 0);
+            }
+            else
+            {
+                EditExpectedRentAmount = charge.ExpectedRentAmount;
+                EditExpectedExpenseAmount = charge.ExpectedExpenseAmount;
+                ApplyPartialCoverageReviewState(
+                    charge.RequiresExpenseReview,
+                    charge.ReferenceFullMonthExpenseAmount,
+                    charge.PreviousMonthCoveredDays,
+                    charge.PreviousMonthTotalDays);
+
+                bool isFuturePeriod = new DateTime(year, month, 1) > new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+                if (charge.ExpensePaymentType == ExpensePaymentType.Variable
+                    && !charge.RequiresExpenseReview
+                    && !charge.HasPeriodChargeableInvoices
+                    && isFuturePeriod)
+                {
+                    ExpenseProposalInfoText = "Pago futuro sin facturas repercutibles registradas en ese mes operativo; gastos propuestos en 0,00 €.";
+                }
+            }
+
+            RefreshEditPriorBalance();
+            NotifyBreakdownChanged();
+            if (!_isPaidAmountManuallyEdited)
+                SetEditPaidAmountProgrammatically(EditSuggestedPaidAmount);
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
+    }
+
+    private void ProposeExpenses()
+    {
+        if (EditSelectedTenant == null || _currentPropertyId == 0) return;
+
+        int year = (int)EditYear;
+        int month = (int)EditMonth;
+        var charge = ComputeExpectedChargeForTenantMonth(EditSelectedTenant.Id, year, month);
+        if (charge == null)
+        {
+            ExpenseProposalInfoText = "No hay contrato activo para ese inquilino en el periodo indicado.";
+            return;
+        }
+
+        ExpenseProposalInfoText = string.Empty;
+        ApplyPartialCoverageReviewState(
+            charge.RequiresExpenseReview,
+            charge.ReferenceFullMonthExpenseAmount,
+            charge.PreviousMonthCoveredDays,
+            charge.PreviousMonthTotalDays);
+
+        // Update ExpectedExpenseAmount without silently overwriting EditPaidAmount on historical records
+        EditExpectedExpenseAmount = charge.ExpectedExpenseAmount;
+    }
+
+    private void ApplySuggestedPaidAmount()
+    {
+        RefreshEditPriorBalance();
+        NotifyBreakdownChanged();
+        EditPaidAmount = EditSuggestedPaidAmount;
+    }
+
+    private void ApplyPartialCoverageReviewState(bool requiresReview, decimal? refFullMonthExpense, int coveredDays, int totalDays)
+    {
+        RequiresExpenseReview = requiresReview;
+        IsExpenseReviewConfirmed = false;
+        ReferenceFullMonthExpenseAmount = refFullMonthExpense;
+        if (requiresReview)
+        {
+            var refStr = refFullMonthExpense.HasValue ? $"{refFullMonthExpense.Value:0.00} €" : "0.00 €";
+            ExpenseReviewWarningText =
+                $"Cobertura contractual parcial en el mes anterior ({coveredDays}/{totalDays} días). " +
+                $"Referencia con facturas del mes operativo: {refStr} (solo orientativo; el mes operativo registrado no indica fechas de consumo, emisión ni pago bancario, ni prueba ocupación física real). " +
+                "Revisa e introduce el importe de gastos manualmente y confirma antes de guardar.";
+        }
+        else
+        {
+            ExpenseReviewWarningText = string.Empty;
+        }
     }
 
     // ─── Save ────────────────────────────────────────────────────────────────
@@ -484,11 +910,15 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private void SavePayment()
     {
         if (EditSelectedTenant == null) return;
+        if (RequiresExpenseReview && !IsExpenseReviewConfirmed) return;
+
+        SaveErrorMessage = string.Empty;
+        MonthlyPayment? addedPayment = null;
 
         if (_editingPayment == null)
         {
             // New record (registering a pending payment)
-            var payment = new MonthlyPayment
+            addedPayment = new MonthlyPayment
             {
                 PropertyId = _currentPropertyId,
                 TenantId = EditSelectedTenant.Id,
@@ -501,7 +931,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 PaidDate = EditPaidDate?.DateTime,
                 Notes = EditNotes?.Trim()
             };
-            _db.MonthlyPayments.Add(payment);
+            _db.MonthlyPayments.Add(addedPayment);
         }
         else
         {
@@ -523,8 +953,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         }
         catch (DbUpdateException)
         {
-            LoadPayments(_currentPropertyId);
-            CancelEdit();
+            if (addedPayment != null)
+                _db.Entry(addedPayment).State = EntityState.Detached;
+
+            SaveErrorMessage = "Ya existe un pago registrado para este inquilino en ese mes y año.";
             return;
         }
 
@@ -534,21 +966,39 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void CancelEdit()
     {
-        _editingPayment = null;
-        _pendingBeingRegistered = null;
-        SelectedItem = null;
-        EditSelectedTenant = null;
-        EditYear = CurrentYear;
-        EditMonth = DateTime.Today.Month;
-        EditExpectedRentAmount = 0;
-        EditExpectedExpenseAmount = 0;
-        EditPaidAmount = 0;
-        EditStatus = PaymentStatus.Paid;
-        EditPaidDate = null;
-        EditNotes = null;
-        IsEditing = false;
-        IsRegisteringPending = false;
-        IsNewManualPayment = false;
+        _isLoadingForm = true;
+        try
+        {
+            _editingPayment = null;
+            _pendingBeingRegistered = null;
+            _isPaidAmountManuallyEdited = false;
+            SaveErrorMessage = string.Empty;
+            ExpenseProposalInfoText = string.Empty;
+            ApplyPartialCoverageReviewState(false, null, 0, 0);
+            SelectedItem = null;
+            EditSelectedTenant = null;
+            EditYear = CurrentYear;
+            EditMonth = DateTime.Today.Month;
+            EditExpectedRentAmount = 0;
+            EditExpectedExpenseAmount = 0;
+            EditPriorBalance = 0;
+            EditPaidAmount = 0;
+
+            _editStatus = PaymentStatus.Paid;
+            OnPropertyChanged(nameof(EditStatus));
+            OnPropertyChanged(nameof(IsPaidAmountEnabled));
+
+            EditPaidDate = null;
+            EditNotes = null;
+            IsEditing = false;
+            IsRegisteringPending = false;
+            IsNewManualPayment = false;
+            NotifyBreakdownChanged();
+        }
+        finally
+        {
+            _isLoadingForm = false;
+        }
     }
 
     // ─── Delete ──────────────────────────────────────────────────────────────
@@ -568,8 +1018,14 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public bool IsConfirmingDeletePayment
     {
         get => _isConfirmingDeletePayment;
-        set => SetProperty(ref _isConfirmingDeletePayment, value);
+        set
+        {
+            if (SetProperty(ref _isConfirmingDeletePayment, value))
+                OnPropertyChanged(nameof(IsMainContentEnabled));
+        }
     }
+
+    public bool IsMainContentEnabled => !IsConfirmingDeletePayment && !IsShowingExplanation;
 
     private PaymentDisplayItem? _paymentToDelete;
 
@@ -604,6 +1060,103 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         IsConfirmingDeletePayment = false;
     }
 
+    // ─── Charge Explanation (Read-Only, Offline) ─────────────────────────────
+
+    public bool IsShowingExplanation
+    {
+        get => _isShowingExplanation;
+        private set
+        {
+            if (SetProperty(ref _isShowingExplanation, value))
+                OnPropertyChanged(nameof(IsMainContentEnabled));
+        }
+    }
+
+    public string ExplanationTitle
+    {
+        get => _explanationTitle;
+        private set => SetProperty(ref _explanationTitle, value);
+    }
+
+    public string ExplanationText
+    {
+        get => _explanationText;
+        private set => SetProperty(ref _explanationText, value);
+    }
+
+    public ChargeExplanationResult? CurrentExplanation => _currentExplanation;
+
+    public bool CanCompareWithCurrentRecalculation =>
+        _currentExplanation != null &&
+        _currentExplanation.HasPersistedPayment &&
+        !_currentExplanation.IsRecalculationIncluded;
+
+    private static bool IsSpanishLanguage()
+    {
+        try
+        {
+            var lang = SettingsPersistence.LoadSettings().Language;
+            return !string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void ExplainPending(ComputedPendingPayment? pending)
+    {
+        if (pending == null) return;
+        ShowExplanation(pending.TenantId, pending.Year, pending.Month, includeCurrentRecalculation: false);
+    }
+
+    private void ExplainHistoricalPayment(PaymentDisplayItem? item)
+    {
+        if (item?.Payment == null) return;
+        ShowExplanation(item.Payment.TenantId, item.Payment.Year, item.Payment.Month, includeCurrentRecalculation: false);
+    }
+
+    private void CompareWithCurrentRecalculation()
+    {
+        if (_currentExplanation == null) return;
+        ShowExplanation(
+            _currentExplanation.TenantId,
+            _currentExplanation.Year,
+            _currentExplanation.Month,
+            includeCurrentRecalculation: true);
+    }
+
+    private void ShowExplanation(int tenantId, int year, int month, bool includeCurrentRecalculation)
+    {
+        var result = ChargeExplanationService.ExplainFromDb(
+            _db,
+            _currentPropertyId,
+            tenantId,
+            year,
+            month,
+            includeCurrentRecalculation);
+
+        var isSpanish = IsSpanishLanguage();
+        _currentExplanation = result;
+        ExplanationTitle = isSpanish
+            ? $"Explicación de cuota — {result.TenantName} ({year:0000}-{month:00})"
+            : $"Charge Explanation — {result.TenantName} ({year:0000}-{month:00})";
+        ExplanationText = ChargeExplanationFormatter.Format(result, isSpanish);
+        IsShowingExplanation = true;
+        OnPropertyChanged(nameof(CurrentExplanation));
+        OnPropertyChanged(nameof(CanCompareWithCurrentRecalculation));
+    }
+
+    private void CloseExplanation()
+    {
+        _currentExplanation = null;
+        ExplanationTitle = string.Empty;
+        ExplanationText = string.Empty;
+        IsShowingExplanation = false;
+        OnPropertyChanged(nameof(CurrentExplanation));
+        OnPropertyChanged(nameof(CanCompareWithCurrentRecalculation));
+    }
+
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
     private void LoadAvailableTenants(int? includeTenantId = null)
@@ -612,18 +1165,19 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
         var targetYear = EditYear > 2000 ? (int)EditYear : DateTime.Today.Year;
         var targetMonth = EditMonth > 0 ? (int)EditMonth : DateTime.Today.Month;
-        var targetDateStart = new DateTimeOffset(new DateTime(targetYear, targetMonth, 1));
-        var targetDateEnd = targetDateStart.AddMonths(1).AddDays(-1);
+        var monthStart = new DateOnly(targetYear, targetMonth, 1);
+        var monthEnd = new DateOnly(targetYear, targetMonth, DateTime.DaysInMonth(targetYear, targetMonth));
 
         var propertyContracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == _currentPropertyId).ToList();
         var contractIds = propertyContracts.Select(c => c.Id).ToList();
         var propertyExtensions = _db.RentalContractExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
 
         var activeTenantIds = propertyContracts
-            .Where(c => {
+            .Where(c =>
+            {
                 var exts = propertyExtensions.Where(e => e.RentalContractId == c.Id).ToList();
-                bool isContractActive = c.StartDate <= targetDateEnd && (c.EndDate == null || c.EndDate >= targetDateStart);
-                bool isExtensionActive = exts.Any(e => e.StartDate <= targetDateEnd && (e.EndDate == null || e.EndDate >= targetDateStart));
+                bool isContractActive = ExpectedChargeCalculator.OverlapsMonth(c.StartDate, c.EndDate, monthStart, monthEnd);
+                bool isExtensionActive = exts.Any(e => ExpectedChargeCalculator.OverlapsMonth(e.StartDate, e.EndDate, monthStart, monthEnd));
                 return isContractActive || isExtensionActive;
             })
             .Select(c => c.TenantId)
@@ -640,87 +1194,22 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Returns the expected rent and expense for a tenant in a given month/year.
-    /// Uses pre-loaded contracts and extensions to avoid multiple DB readers.
-    /// </summary>
-    private (decimal rent, decimal expense, ExpensePaymentType expenseType)? GetContractForTenantMonth(
-        int tenantId, int year, int month,
-        List<RentalContract> allContracts,
-        List<RentalContractExtension> allExtensions)
+    private ExpectedChargeResult? ComputeExpectedChargeForTenantMonth(int tenantId, int year, int month)
     {
-        var targetDateStart = new DateTimeOffset(new DateTime(year, month, 1));
-        var targetDateEnd = targetDateStart.AddMonths(1).AddDays(-1);
-
-        var contracts = allContracts.Where(c => c.TenantId == tenantId).ToList();
-        var contractIds = contracts.Select(c => c.Id).ToList();
-        var extensions = allExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
-
-        var activeContract = contracts
-            .Where(c => c.StartDate <= targetDateEnd && (!c.EndDate.HasValue || c.EndDate.Value >= targetDateStart))
-            .OrderByDescending(c => c.StartDate)
-            .FirstOrDefault();
-
-        if (activeContract == null)
-        {
-            var standaloneExtension = extensions
-                .Where(e => e.StartDate <= targetDateEnd && (!e.EndDate.HasValue || e.EndDate.Value >= targetDateStart))
-                .OrderByDescending(e => e.StartDate)
-                .FirstOrDefault();
-            if (standaloneExtension == null) return null;
-            
-            var baseContract = allContracts.FirstOrDefault(c => c.Id == standaloneExtension.RentalContractId);
-            return ComputeExpense(standaloneExtension.MonthlyRent, standaloneExtension.ExpensePaymentType, standaloneExtension.FixedExpenseAmount, standaloneExtension.VariableExpensePercentage, year, month, standaloneExtension.StartDate, baseContract?.ExpenseOverrides);
-        }
-
-        var activeExtension = extensions
-            .Where(e => e.RentalContractId == activeContract.Id && e.StartDate <= targetDateEnd && (!e.EndDate.HasValue || e.EndDate.Value >= targetDateStart))
-            .OrderByDescending(e => e.StartDate)
-            .FirstOrDefault();
-
-        if (activeExtension != null)
-            return ComputeExpense(activeExtension.MonthlyRent, activeExtension.ExpensePaymentType, activeExtension.FixedExpenseAmount, activeExtension.VariableExpensePercentage, year, month, activeExtension.StartDate, activeContract.ExpenseOverrides);
-
-        return ComputeExpense(activeContract.MonthlyRent, activeContract.ExpensePaymentType, activeContract.FixedExpenseAmount, activeContract.VariableExpensePercentage, year, month, activeContract.StartDate, activeContract.ExpenseOverrides);
-    }
-
-    // Overload used from SavePayment for validation
-    private (decimal rent, decimal expense, ExpensePaymentType expenseType)? GetContractForTenantMonth(int tenantId, int year, int month)
-    {
-        var contracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.TenantId == tenantId && c.PropertyId == _currentPropertyId).ToList();
-        var contractIds = contracts.Select(c => c.Id).ToList();
-        var extensions = _db.RentalContractExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
-        return GetContractForTenantMonth(tenantId, year, month, contracts, extensions);
-    }
-
-    private (decimal rent, decimal expense, ExpensePaymentType expenseType) ComputeExpense(
-        decimal rent, ExpensePaymentType expenseType, decimal fixedExpenseAmount, decimal variableExpensePercentage, int year, int month, DateTimeOffset startDate, ICollection<ContractExpensePercentageOverride>? expenseOverrides = null)
-    {
-        if (expenseType == ExpensePaymentType.Fixed)
-            return (rent, fixedExpenseAmount, expenseType);
-
-        var targetDate = new DateTime(year, month, 1).AddMonths(-1);
-        var targetYear = targetDate.Year;
-        var targetMonth = targetDate.Month;
-
-        if (targetYear < startDate.Year || (targetYear == startDate.Year && targetMonth < startDate.Month))
-        {
-            return (rent, fixedExpenseAmount, expenseType); // Return without variable expenses
-        }
-
-        var chargeableCategories = _db.ExpenseCategories.Where(c => c.IsChargeable).Select(c => c.Id).ToList();
-        var invoices = _db.ExpenseInvoices
-            .Where(i => i.Year == targetYear && i.Month == targetMonth && i.PropertyId == _currentPropertyId && chargeableCategories.Contains(i.CategoryId))
+        var contracts = _db.RentalContracts
+            .Include(c => c.ExpenseOverrides)
+            .Where(c => c.TenantId == tenantId && c.PropertyId == _currentPropertyId)
             .ToList();
+        var contractIds = contracts.Select(c => c.Id).ToList();
+        var extensions = _db.RentalContractExtensions
+            .Where(e => contractIds.Contains(e.RentalContractId))
+            .ToList();
+        var propertyInvoices = _db.ExpenseInvoices
+            .Where(i => i.PropertyId == _currentPropertyId)
+            .ToList();
+        var allCategories = _db.ExpenseCategories.ToList();
 
-        decimal variableExpense = 0;
-        foreach (var invoice in invoices)
-        {
-            var overridePct = expenseOverrides?.FirstOrDefault(o => o.CategoryId == invoice.CategoryId)?.Percentage;
-            var pctToApply = overridePct ?? variableExpensePercentage;
-            variableExpense += invoice.Amount * (pctToApply / 100m);
-        }
-
-        return (rent, fixedExpenseAmount + variableExpense, expenseType);
+        return ExpectedChargeCalculator.CalculateForTenantMonth(
+            tenantId, year, month, contracts, extensions, propertyInvoices, allCategories);
     }
 }

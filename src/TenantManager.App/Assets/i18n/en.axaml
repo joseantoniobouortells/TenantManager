@@ -62,6 +62,9 @@
     <system:String x:Key="AssistantRoleLabel">Assistant</system:String>
     <system:String x:Key="CopyResponseTooltip">Copy response</system:String>
     <system:String x:Key="CopiedLabel">Copied</system:String>
+    <system:String x:Key="DownloadMarkdownLabel">Download Markdown</system:String>
+    <system:String x:Key="DownloadPdfLabel">Download PDF</system:String>
+    <system:String x:Key="ReportDownloadedLabel">Downloaded</system:String>
 
     <!-- AI Processing Stages -->
     <system:String x:Key="Stage_PreparingRequest">Preparing query…</system:String>
@@ -183,6 +186,12 @@
     <system:String x:Key="ExtensionsTitle">Extensions</system:String>
     <system:String x:Key="NewExtensionButton">+ New Extension</system:String>
     <system:String x:Key="SearchContractPlaceholder">Search contract...</system:String>
+    <system:String x:Key="FilterActiveContracts">Active</system:String>
+    <system:String x:Key="FilterExpiredContracts">Expired</system:String>
+    <system:String x:Key="FilterAllContracts">All</system:String>
+    <system:String x:Key="ContractDocumentHeader">Document</system:String>
+    <system:String x:Key="ViewContractPdfButton">View Contract PDF</system:String>
+    <system:String x:Key="FilterContractsTooltip">Filter by contract status</system:String>
     <system:String x:Key="RoomLabel">Room</system:String>
     <system:String x:Key="RoomHeader">Room</system:String>
     <system:String x:Key="MonthlyRentAmountLabel">Monthly Rent</system:String>
@@ -281,4 +290,18 @@
     <system:String x:Key="NotificationPendingTitle">Pending Rent</system:String>
     <system:String x:Key="NotificationPendingBody">{0} has a pending payment for {1}.</system:String>
     <system:String x:Key="NotificationActionButton">Show</system:String>
+    <system:String x:Key="ConfirmPartialExpenseReviewLabel">I have manually reviewed and confirmed the expense amount</system:String>
+    <system:String x:Key="NewPaymentTitle">New Payment</system:String>
+    <system:String x:Key="CollectPaymentTitle">Collect Payment</system:String>
+    <system:String x:Key="PaymentSubtotalLabel">Subtotal:</system:String>
+    <system:String x:Key="PaymentPriorBalanceLabel">Prior balance:</system:String>
+    <system:String x:Key="PaymentCreditAppliedLabel">Credit applied:</system:String>
+    <system:String x:Key="PaymentRemainingCreditLabel">Remaining credit:</system:String>
+    <system:String x:Key="PaymentSuggestedLabel">Suggested:</system:String>
+    <system:String x:Key="ProposeExpensesButton">Propose expenses</system:String>
+    <system:String x:Key="ApplySuggestedButton">Apply suggested</system:String>
+    <system:String x:Key="ExplainChargeButton">Explain</system:String>
+    <system:String x:Key="ExplainChargeTooltip">Explain charge calculation</system:String>
+    <system:String x:Key="CompareCurrentRecalculationButton">Compare with current recalculation</system:String>
+    <system:String x:Key="CloseButton">Close</system:String>
 </ResourceDictionary>
