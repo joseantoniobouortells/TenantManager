@@ -231,7 +231,8 @@ public static class BankImportPreviewService
             options.MappingOverride,
             savedMappings);
 
-        var statementGeneratedDate = ExtractStatementGeneratedDate(selectedSheet, headerDetection.HeaderRowPositionInGrid);
+        var (statementGeneratedDate, statementGeneratedDateSource) =
+            ExtractStatementGeneratedDate(selectedSheet, headerDetection.HeaderRowPositionInGrid);
         var statementGeneratedDateStr = statementGeneratedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         var mapping = headerDetection.SuggestedMapping;
@@ -280,16 +281,22 @@ public static class BankImportPreviewService
             else if (!parsedOpDate.HasValue && !parsedValDate.HasValue)
                 reviewReasons.Add("No valid operation or value date found in row.");
 
-            // Date consistency check against detected statement generation date (NEVER alters dates!)
+            // Date consistency check against explicit pre-header reference date (NEVER alters dates!)
             if (statementGeneratedDate.HasValue && parsedOpDate.HasValue && parsedOpDate.Value > statementGeneratedDate.Value)
             {
+                var sourceInfo = string.IsNullOrWhiteSpace(statementGeneratedDateSource)
+                    ? "pre-header metadata"
+                    : statementGeneratedDateSource;
                 reviewReasons.Add(
-                    $"Operation date ({parsedOpDate.Value:yyyy-MM-dd}) is later than the detected statement generation date ({statementGeneratedDate.Value:yyyy-MM-dd}); verify raw date '{rawOpDate}' (date was not altered).");
+                    $"Operation date ({parsedOpDate.Value:yyyy-MM-dd}) is later than the pre-header reference date ({statementGeneratedDate.Value:yyyy-MM-dd}, from {sourceInfo}); this may be a valid bank posting/scheduled date or format difference — verify raw date '{rawOpDate}' (date was not altered).");
             }
             else if (statementGeneratedDate.HasValue && parsedValDate.HasValue && parsedValDate.Value > statementGeneratedDate.Value.AddDays(3))
             {
+                var sourceInfo = string.IsNullOrWhiteSpace(statementGeneratedDateSource)
+                    ? "pre-header metadata"
+                    : statementGeneratedDateSource;
                 reviewReasons.Add(
-                    $"Value date ({parsedValDate.Value:yyyy-MM-dd}) is more than 3 days after the detected statement generation date ({statementGeneratedDate.Value:yyyy-MM-dd}); verify raw date '{rawValDate}' (date was not altered).");
+                    $"Value date ({parsedValDate.Value:yyyy-MM-dd}) is more than 3 days after the pre-header reference date ({statementGeneratedDate.Value:yyyy-MM-dd}, from {sourceInfo}); verify raw date '{rawValDate}' (date was not altered).");
             }
 
             // Owner decision #2: Proposed operational month = operation date's calendar month, overridable in preview.
@@ -659,6 +666,7 @@ public static class BankImportPreviewService
             HeaderRowIndex: headerDetection.HeaderSourceRowIndex,
             HeaderSignature: headerDetection.HeaderSignature,
             StatementGeneratedDate: statementGeneratedDateStr,
+            StatementGeneratedDateSource: statementGeneratedDateSource,
             AppliedRelevanceFilter: appliedFilter,
             DetectedColumns: headerDetection.DetectedColumns,
             AppliedMapping: mapping,
@@ -689,15 +697,34 @@ public static class BankImportPreviewService
         };
     }
 
-    private static DateTime? ExtractStatementGeneratedDate(BankSheetGrid sheet, int headerRowPositionInGrid)
+    private static readonly string[] ExplicitGenerationDateCues =
+    {
+        "generado", "generacion", "fecha informe", "fecha de informe", "fecha de emision", "emitido",
+        "exportado", "descargado", "ultimos movimientos", "generated", "report date", "created", "exported"
+    };
+
+    private static (DateTime? Date, string? SourceLabel) ExtractStatementGeneratedDate(
+        BankSheetGrid sheet,
+        int headerRowPositionInGrid)
     {
         if (headerRowPositionInGrid <= 0)
-            return null;
+            return (null, null);
 
         DateTime? best = null;
+        string? bestSource = null;
+
         for (int i = 0; i < headerRowPositionInGrid; i++)
         {
-            foreach (var cell in sheet.Rows[i].Cells)
+            var row = sheet.Rows[i];
+            var rowText = string.Join(" ", row.Cells.Where(c => !string.IsNullOrWhiteSpace(c)));
+            var normRowText = NormalizeForMatching(rowText);
+
+            // Require an explicit generation/report-date cue so filter/query range dates (e.g. "Desde/Hasta")
+            // or filenames are never mistakenly treated as a statement generation date.
+            if (!ExplicitGenerationDateCues.Any(cue => ContainsWholePhrase(normRowText, cue)))
+                continue;
+
+            foreach (var cell in row.Cells)
             {
                 if (string.IsNullOrWhiteSpace(cell))
                     continue;
@@ -707,12 +734,15 @@ public static class BankImportPreviewService
                 {
                     var parsed = TryParseDate(m.Value);
                     if (parsed.HasValue && (!best.HasValue || parsed.Value > best.Value))
+                    {
                         best = parsed.Value;
+                        bestSource = $"row {row.SourceRowIndex} pre-header metadata";
+                    }
                 }
             }
         }
 
-        return best;
+        return (best, bestSource);
     }
 
     private static BankSheetGrid SelectBestSheet(IReadOnlyList<BankSheetGrid> sheets)

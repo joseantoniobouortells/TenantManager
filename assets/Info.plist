@@ -28,5 +28,11 @@
     <string>12.0</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.business</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Tenant Manager needs read-only access to your Downloads folder when you preview bank statement exports.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Tenant Manager needs read-only access to your Desktop folder when you preview bank statement exports.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Tenant Manager needs read-only access to your Documents folder when you preview bank statement exports.</string>
 </dict>
 </plist>

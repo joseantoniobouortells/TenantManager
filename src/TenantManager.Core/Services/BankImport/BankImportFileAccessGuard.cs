@@ -107,7 +107,19 @@ public static class BankImportFileAccessGuard
         }
 
         if (!File.Exists(fullPath))
+        {
+            // On macOS, TCC denial on ~/Downloads, ~/Desktop, or ~/Documents makes File.Exists() silently return false.
+            // Probe parent directory access to distinguish OS permission denial from an actually missing file.
+            var parentDir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(parentDir) && IsDirectoryAccessDenied(parentDir))
+            {
+                return Fail(
+                    "os_permission_denied",
+                    $"Operating system denied access to '{Path.GetFileName(parentDir)}' (on macOS, grant TenantManager access in System Settings -> Privacy & Security -> Files and Folders, or pass the file via fileContentBase64 + fileName).");
+            }
+
             return Fail("file_not_found", $"Bank statement file not found: '{Path.GetFileName(fullPath)}'.");
+        }
 
         // Resolve final symlink target so a symlink inside Downloads cannot escape to /etc or TenantManager app data.
         string effectivePath = fullPath;
@@ -160,6 +172,12 @@ public static class BankImportFileAccessGuard
                     $"Bank statement file exceeds the maximum allowed size of {MaxFileSizeBytes / (1024 * 1024)} MB.");
             }
         }
+        catch (UnauthorizedAccessException)
+        {
+            return Fail(
+                "os_permission_denied",
+                "Operating system denied permission to inspect this bank statement file (on macOS, check System Settings -> Privacy & Security -> Files and Folders, or pass the file via fileContentBase64 + fileName).");
+        }
         catch (Exception ex)
         {
             return Fail("file_access_denied", $"Could not inspect bank statement file: {ex.Message}");
@@ -169,6 +187,12 @@ public static class BankImportFileAccessGuard
         {
             var bytes = File.ReadAllBytes(effectivePath);
             return new BankImportFileLoadResult(true, null, null, Path.GetFileName(effectivePath), bytes);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Fail(
+                "os_permission_denied",
+                "Operating system denied permission to read this bank statement file (on macOS, check System Settings -> Privacy & Security -> Files and Folders, or pass the file via fileContentBase64 + fileName).");
         }
         catch (Exception ex)
         {
@@ -211,7 +235,58 @@ public static class BankImportFileAccessGuard
         if (!string.IsNullOrWhiteSpace(temp))
             dirs.Add(Path.GetFullPath(temp));
 
-        return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return ExpandResolvedDirectoryTargets(dirs);
+    }
+
+    private static IReadOnlyList<string> ExpandResolvedDirectoryTargets(List<string> dirs)
+    {
+        var expanded = new List<string>(dirs.Count * 2);
+        foreach (var dir in dirs)
+        {
+            expanded.Add(dir);
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    var info = new DirectoryInfo(dir);
+                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target != null)
+                        expanded.Add(Path.GetFullPath(target.FullName));
+                }
+                // On macOS, /var and /tmp are symlinks to /private/var and /private/tmp
+                if (OperatingSystem.IsMacOS())
+                {
+                    if (dir.StartsWith("/var/", StringComparison.OrdinalIgnoreCase))
+                        expanded.Add("/private" + dir);
+                    else if (dir.StartsWith("/tmp/", StringComparison.OrdinalIgnoreCase))
+                        expanded.Add("/private" + dir);
+                }
+            }
+            catch
+            {
+                // Ignore permission errors when probing optional symlink targets
+            }
+        }
+
+        return expanded.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static bool IsDirectoryAccessDenied(string directoryPath)
+    {
+        try
+        {
+            using var enumerator = Directory.EnumerateFileSystemEntries(directoryPath).GetEnumerator();
+            enumerator.MoveNext();
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsBlockedSensitivePath(string fullPath)

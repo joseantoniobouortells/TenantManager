@@ -854,4 +854,104 @@ public class BankStatementImportPreviewTests : IDisposable
         SqliteConnection.ClearAllPools();
         Assert.Equal(hashBefore, ComputeSha256(fixture.DbPath));
     }
+
+    [Fact]
+    public void FileAccessGuard_DistinguishesOsPermissionDenied_FromFileNotFound()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        // 1. Unreadable file -> os_permission_denied (not generic file_read_error)
+        var lockedFile = Path.Combine(_tempDir, "locked_statement.csv");
+        File.WriteAllText(lockedFile, "Fecha;Concepto;Importe\n01/12/2026;Test;-10,00");
+        File.SetUnixFileMode(lockedFile, UnixFileMode.None);
+        try
+        {
+            var res = BankImportFileAccessGuard.LoadFromLocalPath(lockedFile, new[] { _tempDir });
+            Assert.False(res.Ok);
+            Assert.Equal("os_permission_denied", res.ErrorCode);
+        }
+        finally
+        {
+            File.SetUnixFileMode(lockedFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        // 2. Unreadable directory (simulates macOS TCC denying ~/Downloads where File.Exists returns false) -> os_permission_denied
+        var lockedDir = Path.Combine(_tempDir, "locked_downloads");
+        Directory.CreateDirectory(lockedDir);
+        var insideLocked = Path.Combine(lockedDir, "statement.xlsx");
+        File.WriteAllText(insideLocked, "placeholder");
+        File.SetUnixFileMode(lockedDir, UnixFileMode.None);
+        try
+        {
+            var res = BankImportFileAccessGuard.LoadFromLocalPath(insideLocked, new[] { _tempDir });
+            Assert.False(res.Ok);
+            Assert.Equal("os_permission_denied", res.ErrorCode);
+        }
+        finally
+        {
+            File.SetUnixFileMode(lockedDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public void Preview_DuplicateCurrencyClarification_AndExplicitGenerationDateCueOnly_NeverUsesFilenameOrFilterRange()
+    {
+        var fixture = CreateFictitiousExpenseDb();
+        SqliteConnection.ClearAllPools();
+        var mappingsPath = Path.Combine(_tempDir, "dup-divisa-mappings.json");
+
+        // File whose name has a date AND whose pre-header has a filter range (NOT an explicit generation cue)
+        var xlsxNoCue = BuildSyntheticXlsx(
+            ("Movimientos", new List<(int, string[])>
+            {
+                (1, new[] { "Extracto bancario" }),
+                (2, new[] { "Periodo seleccionado: 01/11/2026 a 06/12/2026" }),
+                (5, new[] { "F.Valor", "Fecha", "Concepto", "Movimiento", "Importe", "Divisa", "Disponible", "Divisa", "Observaciones" }),
+                (6, new[] { "07/12/2026", "07/12/2026", "Iberdrola Electricidad", "Recibo", "-52,43", "EUR", "1.350,14", "EUR", "" })
+            }));
+
+        var roConnStr = new SqliteConnectionStringBuilder { DataSource = fixture.DbPath, Mode = SqliteOpenMode.ReadOnly }.ToString();
+        using var roDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(roConnStr).Options);
+
+        var preview1 = BankImportPreviewService.PreviewFromDb(
+            roDb,
+            "extracto_2026-12-06.xlsx",
+            xlsxNoCue,
+            new BankImportPreviewOptions { PropertyId = fixture.PropAId },
+            mappingsPath);
+
+        Assert.True(preview1.Ok);
+        // Neither filename nor filter range may be treated as StatementGeneratedDate
+        Assert.Null(preview1.StatementGeneratedDate);
+        Assert.Null(preview1.StatementGeneratedDateSource);
+        var row6 = Assert.Single(preview1.Rows);
+        Assert.DoesNotContain(row6.ReviewReasons, r => r.Contains("pre-header reference date", StringComparison.OrdinalIgnoreCase));
+
+        // Duplicate Divisa columns clearly distinguish mapped transaction currency (col 5) vs balance currency (col 7)
+        var divisa1 = preview1.DetectedColumns[5];
+        var divisa2 = preview1.DetectedColumns[7];
+        Assert.Contains("transaction currency", divisa1.AmbiguityReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("balance column", divisa2.AmbiguityReason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(divisa2.IsAmbiguous);
+
+        // After explicitly saving the mapping, duplicate Divisa ambiguity is resolved cleanly
+        BankColumnMappingStore.SaveMapping(
+            "Confirmed Dual Divisa Profile",
+            preview1.DetectedColumns.Select(c => c.NormalizedHeader).ToList(),
+            preview1.AppliedMapping!,
+            mappingsPath);
+
+        var preview2 = BankImportPreviewService.PreviewFromDb(
+            roDb,
+            "extracto_2026-12-06.xlsx",
+            xlsxNoCue,
+            new BankImportPreviewOptions { PropertyId = fixture.PropAId },
+            mappingsPath);
+
+        Assert.True(preview2.Ok);
+        Assert.False(preview2.MappingNeedsReview);
+        Assert.False(preview2.DetectedColumns[5].IsAmbiguous);
+        Assert.Contains("Confirmed as transaction currency", preview2.DetectedColumns[5].AmbiguityReason, StringComparison.OrdinalIgnoreCase);
+    }
 }

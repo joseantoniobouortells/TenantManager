@@ -157,6 +157,42 @@ public static class BankColumnMappingDetector
             }
         }
 
+        // Clarify duplicate currency columns (e.g. transaction currency adjacent to Amount vs. balance currency adjacent to Balance)
+        // and clear ambiguity when an explicit saved mapping profile matched cleanly.
+        for (int i = 0; i < detectedColumns.Count; i++)
+        {
+            var col = detectedColumns[i];
+            if (col.SuggestedRole == BankColumnRole.Currency && duplicatedNames.Contains(col.NormalizedHeader))
+            {
+                if (mapping.CurrencyColumnIndex == col.ColumnIndex)
+                {
+                    detectedColumns[i] = col with
+                    {
+                        IsAmbiguous = matchedId == null && mappingOverride == null,
+                        AmbiguityReason = matchedId != null
+                            ? $"Confirmed as transaction currency by saved profile '{matchedName}'."
+                            : "Mapped as transaction currency (adjacent to amount column); confirm before saving profile."
+                    };
+                }
+                else if (mapping.BalanceColumnIndex.HasValue && col.ColumnIndex == mapping.BalanceColumnIndex.Value + 1)
+                {
+                    detectedColumns[i] = col with
+                    {
+                        IsAmbiguous = false,
+                        AmbiguityReason = $"Duplicate header '{col.RawHeader}' (occurrence #{col.DuplicateOccurrence}, adjacent to balance column; not mapped as transaction currency)."
+                    };
+                }
+            }
+            else if (matchedId != null && col.IsAmbiguous)
+            {
+                detectedColumns[i] = col with
+                {
+                    IsAmbiguous = false,
+                    AmbiguityReason = $"Resolved by saved profile '{matchedName}'."
+                };
+            }
+        }
+
         // Validate essential columns regardless of heuristic or saved mapping
         bool hasDate = mapping.OperationDateColumnIndex.HasValue || mapping.ValueDateColumnIndex.HasValue;
         bool hasAmount = mapping.AmountColumnIndex.HasValue ||

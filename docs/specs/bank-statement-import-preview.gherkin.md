@@ -55,3 +55,11 @@ Feature: Adaptive bank statement import preview (read-only)
     And amount-only coincidences with different concepts are graded WeakAmountOnly while matching-concept duplicates are graded Strong
     And the 07/12/2026 row keeps its unaltered date while flagging a warning against StatementGeneratedDate 2026-12-06
     And all rows are returned unless the user explicitly passes relevanceFilter=LikelyPropertyExpense
+
+  Scenario: OS permission denial is distinguished from missing files and non-generation dates are never treated as generation dates
+    Given a file or parent directory whose OS permissions deny read access
+    When BankImportFileAccessGuard loads the local path
+    Then it returns os_permission_denied with actionable guidance instead of file_not_found
+    Given a statement whose filename or pre-header filter range contains a date without an explicit generation cue
+    When preview_bank_statement_import runs
+    Then StatementGeneratedDate remains null and no false future-date warning is emitted
