@@ -4,10 +4,10 @@
 Local-first desktop app for property owners to manage rooms, tenants, rental contracts (including storing PDF file contents in the database), and monthly payments.
 - **Stack:** .NET 10 (C#), Avalonia v12.0.4, SQLite (SQLitePCLRaw 3.50.3 / EF Core Sqlite 10.0.x), xUnit.
 - **Strictly Out of Scope:** Cloud sync, HTTP API/backend, auth/login, CRM, digital signatures, Unit of Work, generic repositories, entity navigation properties.
-- **Agent Memory:** Always read `docs/memory.md` to get context on recent architectural decisions, known issues, and pending roadmap tasks. You MUST update this document every time a new feature is implemented, a significant refactor is done, or a key decision is made.
+- **Agent Memory:** Before any task, search `docs/memory.md` for the entries related to it (see rule 1). You MUST update this document every time a new feature is implemented, a significant refactor is done, or a key decision is made.
 
 ## Architecture & Data Rules
-1. **Mandatory memory context:** The agent MUST ALWAYS read the `docs/memory.md` file at the beginning of any task to get context on recent architectural decisions, known issues, and pending roadmap tasks. Do not assume context without reading it.
+1. **Mandatory memory context:** At the beginning of any task, search `docs/memory.md` by feature, class, issue, or topic and read the matching entries in full, plus the "Deuda Técnica y Gotchas" section. Do not load the whole file by default; widen the search when evidence is missing or contradictory. Do not assume context without checking it. Agents of the team in `.claude/agents/` use the excerpts supplied in their assignment and search only for what is missing.
 2. **DB Context:** Use `AppDbContext` directly per ViewModel (no DI container). 
 3. **Schema updates:** Use EF Core Migrations. Generate new migrations when entities change and apply them automatically on startup using `db.Database.Migrate()`.
 4. **UI:** Preserve ViewModel-per-tab pattern in `MainWindow.axaml`. Default to `x:CompileBindings="False"`.
