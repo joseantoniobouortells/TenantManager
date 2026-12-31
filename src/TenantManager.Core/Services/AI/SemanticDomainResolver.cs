@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Contracts;
 
 namespace TenantManager.Core.Services.AI;
 
@@ -27,7 +28,15 @@ public static class SemanticDomainResolver
     }
 
     /// <summary>
-    /// Gets the effective move-out date of a tenant, based on their latest contract and extensions.
+    /// Checks if a contract is active on a calendar day, using <see cref="GetEffectiveEndDate"/> for the gaps between periods.
+    /// </summary>
+    public static bool IsContractActive(RentalContract contract, List<RentalContractExtension> extensions, DateTimeOffset now)
+    {
+        return ContractActivityRule.IsActiveBySpan(contract, extensions, GetEffectiveEndDate(contract, extensions), now);
+    }
+
+    /// <summary>
+    /// Gets the effective move-out date of a tenant,based on their latest contract and extensions.
     /// </summary>
     public static DateTimeOffset? GetEffectiveTenantMoveOutDate(Tenant tenant, List<RentalContract> contracts, List<RentalContractExtension> extensions)
     {
@@ -65,7 +74,7 @@ public static class SemanticDomainResolver
     public static HashSet<int> GetOccupiedRoomIds(List<RentalContract> contracts, List<RentalContractExtension> extensions, DateTimeOffset now)
     {
         return contracts
-            .Where(c => c.StartDate <= now && (GetEffectiveEndDate(c, extensions) == null || GetEffectiveEndDate(c, extensions) >= now) && c.RoomId.HasValue)
+            .Where(c => c.RoomId.HasValue && IsContractActive(c, extensions, now))
             .Select(c => c.RoomId!.Value)
             .ToHashSet();
     }
@@ -76,11 +85,11 @@ public static class SemanticDomainResolver
     public static decimal GetCurrentRentForRoom(Room room, List<RentalContract> contracts, List<RentalContractExtension> extensions, DateTimeOffset now)
     {
         if (room == null) return 0m;
-        var activeContract = contracts.FirstOrDefault(c => c.RoomId == room.Id && c.StartDate <= now && (GetEffectiveEndDate(c, extensions) == null || GetEffectiveEndDate(c, extensions) >= now));
+        var activeContract = contracts.FirstOrDefault(c => c.RoomId == room.Id && IsContractActive(c, extensions, now));
         if (activeContract == null) return room.BaseRent;
 
         var activeExtension = extensions
-            .Where(e => e.RentalContractId == activeContract.Id && e.StartDate <= now && (e.EndDate == null || e.EndDate >= now))
+            .Where(e => e.RentalContractId == activeContract.Id && ContractActivityRule.IsWithinPeriod(e.StartDate, e.EndDate, now))
             .OrderByDescending(e => e.StartDate)
             .FirstOrDefault();
 

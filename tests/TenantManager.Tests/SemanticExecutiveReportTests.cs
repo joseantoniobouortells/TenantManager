@@ -31,7 +31,8 @@ public class SemanticExecutiveReportTests
     {
         // Arrange
         using var db = GetMemoryDbContext();
-        var executor = new SemanticQueryExecutor(db);
+        // Fixed date inside the contract, so the result does not depend on the day the test runs
+        var executor = new SemanticQueryExecutor(db, () => new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero));
 
         var property = new Property { Name = "Piso Centro" };
         db.Properties.Add(property);

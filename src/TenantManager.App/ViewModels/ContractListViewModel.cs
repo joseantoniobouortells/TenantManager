@@ -7,6 +7,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Contracts;
 
 namespace TenantManager.App.ViewModels;
 
@@ -32,12 +33,16 @@ public class ContractDisplayItem
     public int PaymentDay { get; set; } = 1;
     public int ExtensionCount { get; set; }
     
-    public bool IsActive => StartDate.Date <= DateTime.Today && (!EndDate.HasValue || EndDate.Value.Date >= DateTime.Today);
+    public IReadOnlyList<RentalContractExtension> Extensions { get; init; } = Array.Empty<RentalContractExtension>();
+    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.Now;
+
+    public bool IsActive => ContractActivityRule.IsActiveBySpan(Contract, Extensions, EndDate, Clock());
 }
 
 public class ContractListViewModel : ViewModelBase
 {
     private readonly AppDbContext _db;
+    private readonly Func<DateTimeOffset> _clock;
     private List<ContractDisplayItem> _allContracts = new();
     private string _searchQuery = string.Empty;
     private ContractStatusFilter _selectedStatusFilter = ContractStatusFilter.Active;
@@ -64,9 +69,10 @@ public class ContractListViewModel : ViewModelBase
     {
     }
 
-    public ContractListViewModel(AppDbContext db)
+    public ContractListViewModel(AppDbContext db, Func<DateTimeOffset>? clock = null)
     {
         _db = db;
+        _clock = clock ?? (() => DateTimeOffset.Now);
         Contracts = new ObservableCollection<ContractDisplayItem>();
         AvailableTenants = new ObservableCollection<Tenant>();
         AvailableRooms = new ObservableCollection<Room>();
@@ -407,7 +413,9 @@ public class ContractListViewModel : ViewModelBase
                 MonthlyRent = contract.MonthlyRent,
                 DepositAmount = contract.DepositAmount,
                 PaymentDay = contract.PaymentDay,
-                ExtensionCount = contractExtensions.Count
+                ExtensionCount = contractExtensions.Count,
+                Extensions = contractExtensions,
+                Clock = _clock
             });
         }
 

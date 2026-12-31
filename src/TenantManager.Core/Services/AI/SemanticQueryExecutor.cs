@@ -17,10 +17,12 @@ namespace TenantManager.Core.Services.AI;
 public class SemanticQueryExecutor
 {
     private readonly AppDbContext _dbContext;
+    private readonly Func<DateTimeOffset> _clock;
 
-    public SemanticQueryExecutor(AppDbContext dbContext)
+    public SemanticQueryExecutor(AppDbContext dbContext, Func<DateTimeOffset>? clock = null)
     {
         _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
+        _clock = clock ?? (() => DateTimeOffset.Now);
     }
 
     public async Task<object?> ExecuteAsync(SemanticQueryPlan plan)
@@ -45,7 +47,7 @@ public class SemanticQueryExecutor
         var expenses = await _dbContext.ExpenseInvoices.AsNoTracking().Where(e => e.PropertyId == propertyId).ToListAsync();
         var categories = await _dbContext.ExpenseCategories.AsNoTracking().ToListAsync();
 
-        var now = DateTimeOffset.Now;
+        var now = _clock();
 
         // Pre-process tenant name filters by resolving them to canonical full names
         bool isSpanish = plan.Language.Equals("es", StringComparison.OrdinalIgnoreCase);
@@ -157,7 +159,7 @@ public class SemanticQueryExecutor
     {
         var results = tenants.Select(tenant =>
         {
-            var activeContract = contracts.FirstOrDefault(c => c.TenantId == tenant.Id && c.StartDate <= now && (SemanticDomainResolver.GetEffectiveEndDate(c, extensions) == null || SemanticDomainResolver.GetEffectiveEndDate(c, extensions) >= now));
+            var activeContract = contracts.FirstOrDefault(c => c.TenantId == tenant.Id && SemanticDomainResolver.IsContractActive(c, extensions, now));
             var room = rooms.FirstOrDefault(r => r.Id == activeContract?.RoomId);
             var latestContract = contracts.Where(c => c.TenantId == tenant.Id).OrderByDescending(c => c.StartDate).FirstOrDefault();
 
@@ -208,7 +210,7 @@ public class SemanticQueryExecutor
         {
             TenantName = tenants.FirstOrDefault(t => t.Id == contract.TenantId)?.FullName ?? "",
             RoomName = rooms.FirstOrDefault(r => r.Id == contract.RoomId)?.Name ?? "",
-            Active = contract.StartDate <= now && (SemanticDomainResolver.GetEffectiveEndDate(contract, extensions) == null || SemanticDomainResolver.GetEffectiveEndDate(contract, extensions) >= now),
+            Active = SemanticDomainResolver.IsContractActive(contract, extensions, now),
             StartDate = contract.StartDate,
             BaseEndDate = contract.EndDate,
             EffectiveEndDate = SemanticDomainResolver.GetEffectiveEndDate(contract, extensions),
@@ -451,7 +453,7 @@ public class SemanticQueryExecutor
         var occupiedRoomIds = SemanticDomainResolver.GetOccupiedRoomIds(contracts, extensions, now);
         int roomCount = rooms.Count(r => r.IsActive);
         int occupiedRooms = occupiedRoomIds.Count;
-        int activeTenantsCount = tenants.Count(tenant => contracts.Any(c => c.TenantId == tenant.Id && c.StartDate <= now && (SemanticDomainResolver.GetEffectiveEndDate(c, extensions) == null || SemanticDomainResolver.GetEffectiveEndDate(c, extensions) >= now)));
+        int activeTenantsCount = tenants.Count(tenant => contracts.Any(c => c.TenantId == tenant.Id && SemanticDomainResolver.IsContractActive(c, extensions, now)));
         double occupancyRate = roomCount > 0 ? ((double)occupiedRooms / roomCount) * 100.0 : 0.0;
 
         // Compute pending and late payments
@@ -559,7 +561,7 @@ public class SemanticQueryExecutor
             tenantMap.TryGetValue(c.TenantId, out var tName);
             var rName = c.RoomId.HasValue && roomMap.TryGetValue(c.RoomId.Value, out var rn) ? rn : "Vivienda completa";
             var effEnd = SemanticDomainResolver.GetEffectiveEndDate(c, extensions);
-            bool isActive = c.StartDate <= now && (effEnd == null || effEnd >= now);
+            bool isActive = SemanticDomainResolver.IsContractActive(c, extensions, now);
             return new TenantLeaseReportItem
             {
                 RoomName = rName,
@@ -662,7 +664,7 @@ public class SemanticQueryExecutor
         return ordered ?? items;
     }
 
-    private static bool EvaluateFilter(object? fieldValue, SemanticQueryOperator op, object? filterValue, string fieldName)
+    private bool EvaluateFilter(object? fieldValue, SemanticQueryOperator op, object? filterValue, string fieldName)
     {
         object? rawFilterValue = filterValue;
         if (filterValue is JsonElement jsonElement)
@@ -674,11 +676,16 @@ public class SemanticQueryExecutor
         if (rawFilterValue is string strVal && (strVal.Equals("current", StringComparison.OrdinalIgnoreCase) || strVal.Equals("hoy", StringComparison.OrdinalIgnoreCase) || strVal.Equals("ahora", StringComparison.OrdinalIgnoreCase)))
         {
             if (fieldName.Equals("year", StringComparison.OrdinalIgnoreCase))
-                rawFilterValue = DateTime.Today.Year;
+                rawFilterValue = _clock().Year;
             else if (fieldName.Equals("month", StringComparison.OrdinalIgnoreCase))
-                rawFilterValue = DateTime.Today.Month;
+                rawFilterValue = _clock().Month;
             else if (fieldName.Equals("date", StringComparison.OrdinalIgnoreCase) || fieldName.Contains("Date", StringComparison.OrdinalIgnoreCase))
-                rawFilterValue = DateTimeOffset.Now;
+            {
+                // "Today" is a calendar day: compare stored days, ignoring time and offset
+                rawFilterValue = new DateTimeOffset(_clock().Date, TimeSpan.Zero);
+                if (fieldValue is DateTimeOffset fieldDate)
+                    fieldValue = new DateTimeOffset(fieldDate.Date, TimeSpan.Zero);
+            }
         }
 
         if (op == SemanticQueryOperator.Equals)

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Contracts;
 using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.App.ViewModels;
@@ -60,6 +61,7 @@ public class IntervalOption
 public class DashboardViewModel : ViewModelBase
 {
     private readonly AppDbContext _db;
+    private readonly Func<DateTimeOffset> _clock;
     private int _totalRooms;
     private int _occupiedRooms;
     private int _totalGarageSpots;
@@ -93,9 +95,10 @@ public class DashboardViewModel : ViewModelBase
     {
     }
 
-    public DashboardViewModel(AppDbContext db)
+    public DashboardViewModel(AppDbContext db, Func<DateTimeOffset>? clock = null)
     {
         _db = db;
+        _clock = clock ?? (() => DateTimeOffset.Now);
         OccupiedRooms = new ObservableCollection<RoomOccupancyItem>();
         PendingPayments = new ObservableCollection<ComputedPendingPayment>();
         AvailableRooms = new ObservableCollection<AvailableRoomItem>();
@@ -308,8 +311,8 @@ public class DashboardViewModel : ViewModelBase
 
         _db.ChangeTracker.Clear();
 
-        var now = DateTime.Today;
-        var nowOffset = new DateTimeOffset(now);
+        var today = _clock();
+        var now = today.Date;
         var currentYear = now.Year;
         var currentMonth = now.Month;
 
@@ -326,9 +329,7 @@ public class DashboardViewModel : ViewModelBase
 
         // Active contracts TODAY (for Occupancy and Tenant counts)
         var activeContracts = propertyContracts
-            .Where(c => 
-                (c.StartDate <= nowOffset && (c.EndDate == null || c.EndDate >= nowOffset)) ||
-                propertyExtensions.Any(e => e.RentalContractId == c.Id && e.StartDate <= nowOffset && (e.EndDate == null || e.EndDate >= nowOffset)))
+            .Where(c => ContractActivityRule.IsActiveByPeriods(c, propertyExtensions, today))
             .ToList();
 
         var occupiedRoomIds = activeContracts
@@ -550,12 +551,12 @@ public class DashboardViewModel : ViewModelBase
                 : now;
 
             var earliestDate = earliestPayment < earliestInvoice ? earliestPayment : earliestInvoice;
-            int diffMonths = ((DateTime.Today.Year - earliestDate.Year) * 12) + DateTime.Today.Month - earliestDate.Month + 1;
+            int diffMonths = ((now.Year - earliestDate.Year) * 12) + now.Month - earliestDate.Month + 1;
             monthsToFetch = Math.Max(1, diffMonths);
         }
         else if (monthsToFetch == -2)
         {
-            monthsToFetch = DateTime.Today.Month; // Enero hasta el mes actual
+            monthsToFetch = now.Month; // Enero hasta el mes actual
         }
 
         for (int i = monthsToFetch - 1; i >= 0; i--)
