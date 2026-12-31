@@ -59,7 +59,11 @@ public sealed record ChargeExplanationResult(
     decimal PriorBalanceBeforePeriod,
     bool IsRecalculationIncluded,
     RecalculatedChargeSnapshot? Recalculated,
-    IReadOnlyList<string> Notices);
+    IReadOnlyList<string> Notices)
+{
+    /// <summary>The same notices as <see cref="Notices"/>, in the same order, in English.</summary>
+    public IReadOnlyList<string> NoticesEn { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 /// Pure, read-only, UI-independent service that explains how a tenant's monthly rental charge
@@ -144,10 +148,19 @@ public static class ChargeExplanationService
         ArgumentNullException.ThrowIfNull(categories);
 
         var notices = new List<string>();
+        var noticesEn = new List<string>();
+        void AddNotice(string spanish, string english)
+        {
+            notices.Add(spanish);
+            noticesEn.Add(english);
+        }
+
         var tenant = propertyTenants.FirstOrDefault(t => t.Id == tenantId && t.PropertyId == propertyId);
         if (tenant == null)
         {
-            notices.Add("El inquilino indicado no pertenece a la vivienda activa (aislamiento por vivienda).");
+            AddNotice(
+                "El inquilino indicado no pertenece a la vivienda activa (aislamiento por vivienda).",
+                "The tenant does not belong to the active property (property isolation).");
             return new ChargeExplanationResult(
                 propertyId,
                 tenantId,
@@ -161,7 +174,10 @@ public static class ChargeExplanationService
                 PriorBalanceBeforePeriod: 0m,
                 IsRecalculationIncluded: false,
                 Recalculated: null,
-                Notices: notices);
+                Notices: notices)
+            {
+                NoticesEn = noticesEn
+            };
         }
 
         var paymentsList = propertyPayments.ToList();
@@ -202,10 +218,14 @@ public static class ChargeExplanationService
 
         if (persistedSnapshot != null)
         {
-            notices.Add("Los pagos históricos guardan los totales de renta, gastos y cobro real; el desglose histórico por factura no está almacenado en la base de datos.");
+            AddNotice(
+                "Los pagos históricos guardan los totales de renta, gastos y cobro real; el desglose histórico por factura no está almacenado en la base de datos.",
+                "Historical payments store the rent, expense and actual paid totals; the historical per-invoice breakdown is not stored in the database.");
             if (includeCurrentRecalculation)
             {
-                notices.Add("El recálculo mostrado a continuación usa contratos, facturas y reglas actuales solo como referencia orientativa; no sustituye ni modifica el cobro histórico guardado.");
+                AddNotice(
+                    "El recálculo mostrado a continuación usa contratos, facturas y reglas actuales solo como referencia orientativa; no sustituye ni modifica el cobro histórico guardado.",
+                    "The recalculation shown uses current contracts, invoices and rules for reference only; it does not replace or change the saved historical payment.");
             }
         }
 
@@ -213,7 +233,9 @@ public static class ChargeExplanationService
         {
             if (charge == null)
             {
-                notices.Add($"No existe ningún contrato ni prórroga activa para {year:0000}-{month:00}; no se propone renta ni gastos.");
+                AddNotice(
+                    $"No existe ningún contrato ni prórroga activa para {year:0000}-{month:00}; no se propone renta ni gastos.",
+                    $"There is no active contract or extension for {year:0000}-{month:00}; no rent or expenses are proposed.");
             }
             else
             {
@@ -264,17 +286,23 @@ public static class ChargeExplanationService
 
                 if (charge.RequiresExpenseReview)
                 {
-                    notices.Add(
+                    AddNotice(
                         $"Cobertura contractual parcial en el mes previo {prevDate:yyyy-MM} ({charge.PreviousMonthCoveredDays}/{charge.PreviousMonthTotalDays} días): " +
-                        $"al no constar fechas de consumo en las facturas registradas en {year:0000}-{month:00}, no se prorratea ni se propone un gasto definitivo automáticamente; requiere revisión y confirmación manual.");
+                        $"al no constar fechas de consumo en las facturas registradas en {year:0000}-{month:00}, no se prorratea ni se propone un gasto definitivo automáticamente; requiere revisión y confirmación manual.",
+                        $"Partial contractual coverage in the previous month {prevDate:yyyy-MM} ({charge.PreviousMonthCoveredDays}/{charge.PreviousMonthTotalDays} days): " +
+                        $"the invoices registered in {year:0000}-{month:00} have no consumption dates, so expenses are neither prorated nor proposed as final automatically; they need a manual review and confirmation.");
                 }
                 else if (charge.ExpensePaymentType == ExpensePaymentType.Variable && charge.PreviousMonthCoveredDays == 0)
                 {
-                    notices.Add($"Sin cobertura contractual en el mes previo {prevDate:yyyy-MM} (primer mes de estancia o hueco completo): no se proponen gastos variables automáticamente (0,00 €) con las facturas registradas en {year:0000}-{month:00}.");
+                    AddNotice(
+                        $"Sin cobertura contractual en el mes previo {prevDate:yyyy-MM} (primer mes de estancia o hueco completo): no se proponen gastos variables automáticamente (0,00 €) con las facturas registradas en {year:0000}-{month:00}.",
+                        $"No contractual coverage in the previous month {prevDate:yyyy-MM} (first month of stay or full gap): no variable expenses are proposed automatically (0.00 €) from the invoices registered in {year:0000}-{month:00}.");
                 }
                 else if (missingInvoices)
                 {
-                    notices.Add($"No hay facturas repercutibles registradas en el mes operativo {year:0000}-{month:00}; los gastos propuestos son 0,00 € por falta de facturas registradas (no equivale a consumo real cero).");
+                    AddNotice(
+                        $"No hay facturas repercutibles registradas en el mes operativo {year:0000}-{month:00}; los gastos propuestos son 0,00 € por falta de facturas registradas (no equivale a consumo real cero).",
+                        $"There are no chargeable invoices registered in the operational month {year:0000}-{month:00}; proposed expenses are 0.00 € because no invoices are registered (this does not mean zero actual consumption).");
                 }
 
                 recalculated = new RecalculatedChargeSnapshot(
@@ -289,7 +317,9 @@ public static class ChargeExplanationService
         }
 
         // Epistemic boundaries (always explicit)
-        notices.Add("Nota: el año/mes de cada factura es el mes operativo de registro (no acredita periodo de consumo, fecha de emisión ni fecha de pago bancario), la cobertura contractual es solo un indicador de fechas de contrato (no acredita ocupación física real) y la aplicación no verifica movimientos bancarios.");
+        AddNotice(
+            "Nota: el año/mes de cada factura es el mes operativo de registro (no acredita periodo de consumo, fecha de emisión ni fecha de pago bancario), la cobertura contractual es solo un indicador de fechas de contrato (no acredita ocupación física real) y la aplicación no verifica movimientos bancarios.",
+            "Note: the year/month of each invoice is its operational registration month (it does not prove the consumption period, issue date or bank payment date), contractual coverage only reflects contract dates (it does not prove actual occupancy), and the application does not verify bank transactions.");
 
         return new ChargeExplanationResult(
             propertyId,
@@ -304,7 +334,10 @@ public static class ChargeExplanationService
             PriorBalanceBeforePeriod: priorBalance,
             IsRecalculationIncluded: shouldIncludeRecalculation,
             Recalculated: recalculated,
-            Notices: notices);
+            Notices: notices)
+        {
+            NoticesEn = noticesEn
+        };
     }
 
     private static RentalContract? FindContractForTenantMonth(

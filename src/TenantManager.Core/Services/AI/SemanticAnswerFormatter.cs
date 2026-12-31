@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.Core.Services.AI;
 
@@ -21,6 +23,15 @@ public static class SemanticAnswerFormatter
             return isEs
                 ? "No se encontraron datos que coincidan con su consulta."
                 : "No data was found matching your query.";
+        }
+
+        if (queryResult is ChargeExplanationResult explanation)
+        {
+            var monthName = CultureInfo.GetCultureInfo(isEs ? "es-ES" : "en-US").DateTimeFormat.GetMonthName(explanation.Month);
+            var period = isEs
+                ? $"Periodo: {monthName} de {explanation.Year}"
+                : $"Period: {monthName} {explanation.Year}";
+            return period + Environment.NewLine + ChargeExplanationFormatter.Format(explanation, isEs);
         }
 
         if (!plan.Operation.HasValue || !plan.Resource.HasValue)

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.Core.Services.AI;
 
@@ -106,6 +107,11 @@ public class SemanticQueryExecutor
         // Execute by resource
         if (!plan.Resource.HasValue) return null;
 
+        if (plan.Resource == SemanticQueryResource.Payments && ChargeExplanationRequestResolver.HasExplanation(plan))
+        {
+            return ProcessChargeExplanation(plan, tenants, propertyId, isSpanish);
+        }
+
         return plan.Resource.Value switch
         {
             SemanticQueryResource.Rooms => ProcessRooms(plan, rooms, contracts, extensions, now),
@@ -117,6 +123,44 @@ public class SemanticQueryExecutor
             _ => null
         };
     }
+
+    /// <summary>
+    /// Explains one charge with ChargeExplanationService (read-only). Returns a clarification string
+    /// when the tenant is not exactly one person of the active property.
+    /// </summary>
+    private object ProcessChargeExplanation(SemanticQueryPlan plan, List<Tenant> tenants, int propertyId, bool isSpanish)
+    {
+        var tenantName = plan.Filters
+            .FirstOrDefault(f => f.Field.Equals("tenantName", StringComparison.OrdinalIgnoreCase))?.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(tenantName))
+        {
+            return isSpanish
+                ? "¿De qué inquilino quieres que explique la cuota?"
+                : "Which tenant's charge do you want me to explain?";
+        }
+
+        // The name was already resolved to a registered full name; two people can still share it
+        var targetName = AiQueryService.NormalizeString(tenantName);
+        var matches = tenants.Where(t => AiQueryService.NormalizeString(t.FullName) == targetName).ToList();
+        if (matches.Count != 1)
+        {
+            return isSpanish
+                ? $"Hay varios inquilinos llamados {tenantName} y no puedo saber a cuál te refieres. Puedes consultar la explicación de cada cuota en Pagos."
+                : $"There are several tenants named {tenantName} and I cannot tell which one you mean. You can check the explanation of each charge in Payments.";
+        }
+
+        return ChargeExplanationService.ExplainFromDb(
+            _dbContext,
+            propertyId,
+            matches[0].Id,
+            GetRequiredInt(plan, "year"),
+            GetRequiredInt(plan, "month"),
+            includeCurrentRecalculation: plan.Projection.Contains(
+                ChargeExplanationRequestResolver.RecalculationField, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static int GetRequiredInt(SemanticQueryPlan plan, string field) =>
+        int.Parse(plan.Filters.First(f => f.Field.Equals(field, StringComparison.OrdinalIgnoreCase)).Value!.ToString()!);
 
     private object? ProcessRooms(
         SemanticQueryPlan plan, 

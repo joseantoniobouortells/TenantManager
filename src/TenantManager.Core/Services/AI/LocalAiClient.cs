@@ -488,6 +488,8 @@ Concise Planning Rules:
 - `beneficio`, `profit`, `ingresos menos gastos`, and `income minus expenses` map to: resource `dashboard`, operation `summary`, projection `profit`.
 - 'informe ejecutivo', 'situación financiera', 'reporte financiero', 'balance general', and 'executive report' map to: resource `dashboard`, operation `summary`, projection [""totalIncome"", ""totalExpenses"", ""profit"", ""pendingAmount"", ""occupancyRate""].
 - Never use `dashboard` + `sum` for profit.
+- Explaining how one tenant's monthly charge is calculated ('explica / desglosa la cuota', 'explain / break down the charge') maps to: resource `payments`, operation `list`, projection [""chargeExplanation""], filter `tenantName` with the name written by the user, and `year` / `month` filters only when the question states them. Follow-ups to an explanation keep projection [""chargeExplanation""].
+- Never use `chargeExplanation` for how much was paid, who owes money, or lists of payments.
 - When the user requests multiple pieces of information in one question (e.g. 'cuánto y de qué mes'), include all requested fields in the projection list.
 - Preserve the previous year and month for elliptical follow-ups unless the current question explicitly replaces them.
 
@@ -595,6 +597,7 @@ Examples:
 - 'Qué habitaciones están disponibles?' → intent=data_query, resource=rooms, outputs: [{{""field"":""name"",""label"":""Habitación""}}]
 - '¿Y cuáles han sido los gastos?' (after income query) → intent=data_query, resource=expenses, outputs: [{{""field"":""amount"",""label"":""Gastos""}}]
 - 'What about April?' (after March query) → intent=data_query, outputs: [{{""field"":""amount"",""label"":""Total""}}]
+- 'Explícame la cuota de diciembre de un inquilino' → intent=data_query, resource=payments, operation=list, outputs: [{{""field"":""chargeExplanation"",""label"":""Explicación""}}]
 - 'A qué mes corresponde?' (after a previous query) → intent=previous_result_query, outputs: [{{""field"":""period"",""label"":""Mes""}}]
 
 JSON schema:

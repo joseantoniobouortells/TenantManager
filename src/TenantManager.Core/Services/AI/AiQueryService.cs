@@ -54,12 +54,24 @@ public class AiQueryService
         }
 
         bool isSpanish = IsSpanishQuery(userMessage, context?.LastLanguage);
+
+        // A question that asks to explain a charge is never about the previous answer's metadata
+        bool asksChargeExplanation = ChargeExplanationRequestResolver.IsRequestedByMessage(userMessage);
+        if (asksChargeExplanation && ChargeExplanationRequestResolver.DetectLanguage(userMessage) is { } explanationLanguage)
+        {
+            isSpanish = explanationLanguage == "es";
+        }
+
+        // Neither is a follow-up to an explanation that asks for another charge or month ("¿Y la del mes pasado?")
+        bool skipPreviousResult = asksChargeExplanation
+            || ChargeExplanationRequestResolver.IsFollowUpForAnotherCharge(userMessage, context);
+
         _observer?.OnRequestReceived(userMessage);
 
         // ---- Fast path: PreviousResultQuery resolution (no LLM query plan needed) ----
         // Check if the user is simply asking about the previous result's metadata (period, label, etc.)
         // using lightweight keyword heuristics. This avoids an unnecessary LLM call.
-        if (context?.HasContext == true)
+        if (context?.HasContext == true && !skipPreviousResult)
         {
             var previousAnswer = SemanticRequestResolver.TryResolvePreviousResultByKeywords(
                 userMessage, context, isSpanish: isSpanish);
@@ -91,7 +103,9 @@ public class AiQueryService
                 if (requestDto != null)
                 {
                     semanticRequest = SemanticRequestBuilder.Build(requestDto);
-                    var fastAnswer = SemanticRequestResolver.TryResolvePreviousResult(semanticRequest, context);
+                    var fastAnswer = skipPreviousResult
+                        ? null
+                        : SemanticRequestResolver.TryResolvePreviousResult(semanticRequest, context);
                     if (fastAnswer != null)
                     {
                         onProgress?.Invoke(AiProcessingStage.Completed);
@@ -137,6 +151,23 @@ public class AiQueryService
 
                 if (rawPlan != null)
                 {
+                    // Charge explanations use their own canonical plan, built before the generic period and report rules
+                    SemanticQueryPlan? explanationPlan = null;
+                    if (ChargeExplanationRequestResolver.IsRequested(userMessage, rawPlan, semanticRequest))
+                    {
+                        explanationPlan = ChargeExplanationRequestResolver.BuildPlan(
+                            userMessage, rawPlan, semanticRequest, context, clock?.Invoke() ?? DateTimeOffset.Now, out var periodClarification);
+                        if (explanationPlan == null)
+                        {
+                            onProgress?.Invoke(AiProcessingStage.Failed);
+                            return (periodClarification, ChargeExplanationRequestResolver.IsSpanish(userMessage, rawPlan, semanticRequest));
+                        }
+                    }
+                    else
+                    {
+                        rawPlan.Projection.RemoveAll(p => p.Equals(ChargeExplanationRequestResolver.ExplanationField, StringComparison.OrdinalIgnoreCase));
+                    }
+
                     if (semanticRequest != null)
                     {
                         rawPlan = SemanticRequestResolver.EnrichPlanWithPeriod(rawPlan, semanticRequest, context, userMessage);
@@ -350,6 +381,7 @@ public class AiQueryService
                         rawPlan.Operation = SemanticQueryOperation.List;
                     }
 
+                        rawPlan = explanationPlan ?? rawPlan;
                         _observer?.OnPlanGenerated(rawPlan);
 
                         onProgress?.Invoke(AiProcessingStage.ValidatingPlan);
@@ -377,7 +409,7 @@ public class AiQueryService
                                 context.LastFormattedAnswer = formattedAnswer;
                                 context.LastExecutionResult = executionResult;
 
-                                if (semanticRequest != null)
+                                if (semanticRequest != null && explanationPlan == null)
                                 {
                                     formattedAnswer = SemanticRequestResolver.EnrichFormattedAnswer(formattedAnswer, semanticRequest, context);
                                 }

@@ -47,7 +47,7 @@ public static class ChargeExplanationFormatter
                 ? $"• Total esperado guardado: {Fmt(p.ExpectedTotal)}"
                 : $"• Saved expected total: {Fmt(p.ExpectedTotal)}");
             sb.AppendLine(isSpanish
-                ? $"• Importe realmente cobrado: {Fmt(p.PaidAmount)} (Estado: {p.Status})"
+                ? $"• Importe realmente cobrado: {Fmt(p.PaidAmount)} (Estado: {(p.Status == PaymentStatus.Paid ? "Pagado" : "Parcial")})"
                 : $"• Actual paid amount: {Fmt(p.PaidAmount)} (Status: {p.Status})");
             sb.AppendLine(isSpanish
                 ? $"• Fecha de pago: {(p.PaidDate.HasValue ? p.PaidDate.Value.ToString("yyyy-MM-dd", culture) : "Sin fecha")}"
@@ -106,7 +106,7 @@ public static class ChargeExplanationFormatter
                     sb.AppendLine(isSpanish ? "  Facturas excluidas:" : "  Excluded invoices:");
                     foreach (var ex in rec.ExcludedInvoices)
                     {
-                        sb.AppendLine($"  - {ex.CategoryName}: {Fmt(ex.InvoiceAmount)} ({ex.Reason})");
+                        sb.AppendLine($"  - {ex.CategoryName}: {Fmt(ex.InvoiceAmount)} ({(isSpanish ? ex.Reason : "Non-chargeable category")})");
                     }
                 }
 
@@ -144,10 +144,11 @@ public static class ChargeExplanationFormatter
             sb.AppendLine();
         }
 
-        if (result.Notices.Count > 0)
+        var notices = isSpanish ? result.Notices : result.NoticesEn;
+        if (notices.Count > 0)
         {
             sb.AppendLine(isSpanish ? "[Avisos y límites]" : "[Notices & boundaries]");
-            foreach (var notice in result.Notices)
+            foreach (var notice in notices)
             {
                 sb.AppendLine($"• {notice}");
             }
