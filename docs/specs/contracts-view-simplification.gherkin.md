@@ -24,17 +24,17 @@ Feature: Contracts View Simplification and Status Filtering
 
   Scenario: Text search combined with status filter
     Given the user has selected "Active" contracts filter
-    And active contracts exist for "Erik Artigas" and "Maria Lopez"
-    And an expired contract exists for "Erik Pradas"
-    When the user types "Erik" into the search box
-    Then only the active contract for "Erik Artigas" is displayed
-    And the expired contract for "Erik Pradas" remains hidden
+    And active contracts exist for "Dario Montalban" and "Maria Lopez"
+    And an expired contract exists for "Dario Montenegro"
+    When the user types "Dario" into the search box
+    Then only the active contract for "Dario Montalban" is displayed
+    And the expired contract for "Dario Montenegro" remains hidden
 
   Scenario: Text search in expired contracts
     Given the user has selected "Expired" contracts filter
-    And an expired contract exists for "Erik Pradas"
-    When the user types "Erik" into the search box
-    Then the expired contract for "Erik Pradas" is displayed
+    And an expired contract exists for "Dario Montenegro"
+    When the user types "Dario" into the search box
+    Then the expired contract for "Dario Montenegro" is displayed
 
   Scenario: Table displays monthly rent formatted as currency
     Given a contract has a monthly rent of 350.00

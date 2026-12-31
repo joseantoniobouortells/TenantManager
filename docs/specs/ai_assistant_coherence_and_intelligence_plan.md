@@ -38,7 +38,7 @@ Al examinar los logs de LM Studio facilitados por el usuario para el modelo `goo
   3. Además, si alguna búsqueda no arroja resultados, el sistema mostraba un mensaje técnico de depuración: `"No encuentro un inquilino llamado Pepe. Debug: count=3 [...] targetNorm=pepe"`.
 
 ### 1.6. Contradicción entre Clasificador y Planificador
-- **Pregunta:** *"Cuanto me ha ingresado Erik Artigas este año 2026?"*
+- **Pregunta:** *"Cuanto me ha ingresado Dario Montalban este año 2026?"*
 - **Comportamiento:** El Clasificador asignó `resource: "contracts"` (heredado del turno anterior), mientras que el Planificador asignó `resource: "payments"`.
 
 ---
@@ -88,7 +88,7 @@ Al examinar los logs de LM Studio facilitados por el usuario para el modelo `goo
      ```markdown
      Inquilinos actuales:
      - María García (Habitación 1)
-     - Erik Artigas (Habitación 2)
+     - Dario Montalban (Habitación 2)
      ```
 2. **Claridad para Inquilinos Sin Contrato Activo:**
    - Si se filtra por `active: false`, titular claramente la respuesta:

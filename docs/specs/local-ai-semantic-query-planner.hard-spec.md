@@ -33,8 +33,8 @@ The existing assistant uses a limited set of predefined intents (`tenant_move_ou
 | "¿Cuántos contratos activos?" | ❌ Wrong answer | ✅ Correct count |
 | "¿Qué habitaciones están libres?" | Partial | ✅ Correct list |
 | "¿Cuánto queda por cobrar?" | ❌ | ✅ Sum of pending amounts |
-| "When does Erik move out?" | ✅ | ✅ (preserved) |
-| "¿Y Namratha?" | ✅ (with context) | ✅ (preserved) |
+| "When does Dario move out?" | ✅ | ✅ (preserved) |
+| "¿Y Priyanka?" | ✅ (with context) | ✅ (preserved) |
 
 ---
 
@@ -381,7 +381,7 @@ The `MonthlyRent` field from the tenant's latest active `RentalContract`, or its
 
 - The `QueryPlan` must include the detected `language` (`"es"` or `"en"`).
 - All answers must use the language from the plan or conversation context.
-- Short follow-up questions (`"¿Y Namratha?"`, `"And Namratha?"`) may inherit the previous conversation language via `AssistantContext.LastLanguage`.
+- Short follow-up questions (`"¿Y Priyanka?"`, `"And Priyanka?"`) may inherit the previous conversation language via `AssistantContext.LastLanguage`.
 - If no language is detectable, use the application UI culture.
 - Default language if nothing is known: `"en"`.
 - The `AnswerFormatter` must produce deterministic localized strings for all count, list, sum, and no-data cases.
@@ -449,7 +449,7 @@ The `QueryExecutor` result DTOs must explicitly exclude these fields. The `Answe
 - **FR-SQP-007:** `"¿Cuántos contratos están activos?"` must return the correct count of active contracts.
 - **FR-SQP-008:** `"¿Qué habitaciones están libres?"` must return the correct list of available rooms.
 - **FR-SQP-009:** `"¿Cuánto queda por cobrar este mes?"` must return the sum of pending payment amounts for the current month.
-- **FR-SQP-010:** The existing direct tenant questions (`"When does Erik move out?"`, `"¿Y Namratha?"`) must continue to work.
+- **FR-SQP-010:** The existing direct tenant questions (`"When does Dario move out?"`, `"¿Y Priyanka?"`) must continue to work.
 - **FR-SQP-011:** The assistant must remain strictly read-only.
 - **FR-SQP-012:** Unsupported or ambiguous questions must produce a localized clarification or error message, not a wrong answer.
 - **FR-SQP-013:** Plan validation failures must never result in partial query execution.
@@ -479,8 +479,8 @@ The `QueryExecutor` result DTOs must explicitly exclude these fields. The `Answe
 - [ ] `"¿Cuántos contratos están activos?"` returns the correct active-contract count.
 - [ ] `"¿Qué habitaciones están libres?"` returns the correct available-room list.
 - [ ] `"¿Cuánto queda por cobrar este mes?"` returns the correct pending sum.
-- [ ] `"When does Erik Artigas move out?"` still returns the correct date including extensions.
-- [ ] `"¿Y Namratha?"` still inherits the previous intent and language.
+- [ ] `"When does Dario Montalban move out?"` still returns the correct date including extensions.
+- [ ] `"¿Y Priyanka?"` still inherits the previous intent and language.
 - [ ] An invalid resource in the plan causes rejection and a localized error, not a crash.
 - [ ] The active property is always injected by the application, never by the model.
 - [ ] No PII fields appear in LLM prompts or formatted answers.

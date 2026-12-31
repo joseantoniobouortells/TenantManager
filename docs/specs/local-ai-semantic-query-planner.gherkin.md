@@ -151,7 +151,7 @@ Feature: Structured LM Studio Query Planner
 
   Scenario: Conversation context is included in the extraction prompt
     Given a previous resolved intent of "tenant_move_out_date" and language "es"
-    When the user asks "¿Y Namratha?"
+    When the user asks "¿Y Priyanka?"
     Then the extraction prompt includes the previous intent and language as context hints
 ```
 
@@ -454,17 +454,17 @@ Feature: Semantic Planner Integration
     And a Spanish answer is displayed in the chat
     And the loading indicator disappears
 
-  Scenario: Existing "When does Erik Artigas move out?" still works
-    Given a tenant "Erik Artigas" with a contract including an extension
-    When the user asks "When does Erik Artigas move out?"
+  Scenario: Existing "When does Dario Montalban move out?" still works
+    Given a tenant "Dario Montalban" with a contract including an extension
+    When the user asks "When does Dario Montalban move out?"
     Then the correct move-out date including the extension is returned in English
     And no semantic planner regression occurs
 
-  Scenario: Follow-up "¿Y Namratha?" inherits previous intent
+  Scenario: Follow-up "¿Y Priyanka?" inherits previous intent
     Given the user previously asked a Spanish move-out question
-    When the user asks "¿Y Namratha?"
+    When the user asks "¿Y Priyanka?"
     Then the application infers tenant_move_out_date intent from context
-    And returns a Spanish move-out answer for Namratha
+    And returns a Spanish move-out answer for Priyanka
 
   Scenario: Unsupported question produces a localized fallback
     Given the user asks "¿Puedes reservar una habitación?"
@@ -608,9 +608,9 @@ Feature: Functional Test Coverage
     Then the formatted answer is in Spanish
 
   Scenario: Follow-up question inherits previous language and intent
-    Given the user previously asked "¿Cuándo se va Erik?" in Spanish
-    When the user asks "¿Y Namratha?"
-    Then the answer for Namratha's move-out date is returned in Spanish
+    Given the user previously asked "¿Cuándo se va Dario?" in Spanish
+    When the user asks "¿Y Priyanka?"
+    Then the answer for Priyanka's move-out date is returned in Spanish
 
   Scenario: Invalid question returns localized fallback
     Given the user asks "¿Puedes enviarme un email?"
@@ -620,9 +620,9 @@ Feature: Functional Test Coverage
     And no write action occurs
 
   Scenario: Ambiguous question returns clarification
-    Given two tenants both named "Erik"
-    When the user asks about "Erik"
-    Then the assistant asks which Erik is meant, in the correct language
+    Given two tenants both named "Dario"
+    When the user asks about "Dario"
+    Then the assistant asks which Dario is meant, in the correct language
 ```
 
 **Acceptance criteria:**

@@ -73,10 +73,10 @@ Feature: Deterministic Data Querying
   So that the LLM has accurate, sandboxed information to answer questions
 
   Scenario: Resolving move-out date intent
-    Given a user asks "When does Erik Artigas move out?"
+    Given a user asks "When does Dario Montalban move out?"
     When the intent resolver processes the question
     Then it should identify the intent as "TenantMoveOutDate"
-    And extract the tenant name "Erik Artigas"
+    And extract the tenant name "Dario Montalban"
     And query the database for this specific tenant's contracts
     And return a structured data object with the move-out date
 
@@ -112,12 +112,12 @@ Feature: Tenant Move-out Intent Integration
 
   Scenario: Asking for a move-out date
     Given the AI assistant is fully integrated
-    And tenant "Erik Artigas" has a contract ending on "2026-08-31"
-    When I ask "When does Erik Artigas move out?"
-    Then the app should query the database for Erik's contract
+    And tenant "Dario Montalban" has a contract ending on "2026-08-31"
+    When I ask "When does Dario Montalban move out?"
+    Then the app should query the database for Dario's contract
     And build a safe context string
     And send it to the local LLM
-    And display the LLM's natural language response (e.g., "Erik Artigas will move out on August 31, 2026.")
+    And display the LLM's natural language response (e.g., "Dario Montalban will move out on August 31, 2026.")
 
   # Restriction: Only implement the move-out date intent. Ensure all components (UI, Query, Context, Client) work together for this single use case.
 

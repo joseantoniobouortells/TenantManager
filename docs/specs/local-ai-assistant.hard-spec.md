@@ -6,7 +6,7 @@ Add a read-only, local-first AI assistant chat interface to the application. The
 
 ## Context
 
-The user wants to naturally query the data stored in the application, such as asking "When does Erik Artigas move out?". The application is a local-first desktop app with strict privacy constraints. The AI integration must respect these constraints, operating entirely locally via an OpenAI-compatible endpoint (like LM Studio) and functioning as a strictly read-only assistant.
+The user wants to naturally query the data stored in the application, such as asking "When does Dario Montalban move out?". The application is a local-first desktop app with strict privacy constraints. The AI integration must respect these constraints, operating entirely locally via an OpenAI-compatible endpoint (like LM Studio) and functioning as a strictly read-only assistant.
 
 ## User
 
