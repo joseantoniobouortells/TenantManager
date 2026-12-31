@@ -92,6 +92,12 @@
     <system:String x:Key="NoExpensesInPeriodMsg">No expenses in this period</system:String>
     <system:String x:Key="PendingPaymentsTitle">Pending Payments</system:String>
     <system:String x:Key="AllUpToDateMsg">All up to date</system:String>
+    <system:String x:Key="UpcomingContractEndingsTitle">Contracts Ending Soon</system:String>
+    <system:String x:Key="NoUpcomingContractEndingsMsg">No contracts end in the next 60 days.</system:String>
+    <system:String x:Key="EndsTodayText">Today</system:String>
+    <system:String x:Key="OneDayLeftText">1 day</system:String>
+    <system:String x:Key="DaysLeftText">days</system:String>
+    <system:String x:Key="NoUnitText">(No unit)</system:String>
     <system:String x:Key="TotalText">Total</system:String>
     <system:String x:Key="EstimatedIncomeTitle">Estimated Income</system:String>
     <system:String x:Key="NextMonthText">Next Month</system:String>

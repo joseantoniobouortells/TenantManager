@@ -31,6 +31,25 @@ public class MissingContractItem
     public string FilePath { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// Row of the upcoming endings list. It holds no generated text: the view picks the localized strings,
+/// so they follow a language change without a refresh.
+/// </summary>
+public class UpcomingContractEndingItem
+{
+    public string TenantName { get; set; } = string.Empty;
+    /// <summary>Room or garage spot name; empty when the contract has no known unit.</summary>
+    public string UnitName { get; set; } = string.Empty;
+    public bool IsGarageSpot { get; set; }
+    public DateTime EndDate { get; set; }
+    public int DaysLeft { get; set; }
+
+    public bool HasNoUnit => UnitName.Length == 0;
+    public bool EndsToday => DaysLeft == 0;
+    public bool HasOneDayLeft => DaysLeft == 1;
+    public bool HasSeveralDaysLeft => DaysLeft > 1;
+}
+
 public class MonthlyBarChartItem
 {
     public string MonthName { get; set; } = string.Empty;
@@ -125,6 +144,7 @@ public class DashboardViewModel : ViewModelBase
     public ObservableCollection<ComputedPendingPayment> PendingPayments { get; }
     public ObservableCollection<AvailableRoomItem> AvailableRooms { get; }
     public ObservableCollection<MissingContractItem> MissingContracts { get; }
+    public ObservableCollection<UpcomingContractEndingItem> UpcomingContractEndings { get; } = new();
     public ObservableCollection<MonthlyBarChartItem> MonthlyBarChartItems { get; } = new();
     public ObservableCollection<CategoryDonutItem> ExpenseCategoryChartItems { get; } = new();
     public ObservableCollection<IntervalOption> AvailableIntervals { get; }
@@ -133,6 +153,7 @@ public class DashboardViewModel : ViewModelBase
     public bool HasExpenseCategoryChartItems => ExpenseCategoryChartItems.Count > 0;
     public bool HasNoAvailableRooms => AvailableRooms.Count == 0;
     public bool HasNoMissingContracts => MissingContracts.Count == 0;
+    public bool HasNoUpcomingContractEndings => UpcomingContractEndings.Count == 0;
 
     public RelayCommand RefreshCommand { get; }
 
@@ -427,6 +448,22 @@ public class DashboardViewModel : ViewModelBase
 
         var tenantLookup = _db.Tenants.ToDictionary(t => t.Id, t => t.FullName);
 
+        UpcomingContractEndings.Clear();
+        foreach (var ending in UpcomingContractEndingsCalculator.Calculate(propertyContracts, propertyExtensions, today))
+        {
+            var contract = ending.Contract;
+            var roomName = contract.RoomId.HasValue && roomLookup.TryGetValue(contract.RoomId.Value, out var room) ? room.Name : null;
+            var garageSpotName = roomName == null ? garageSpots.FirstOrDefault(s => s.Id == contract.GarageSpotId)?.Name : null;
+            UpcomingContractEndings.Add(new UpcomingContractEndingItem
+            {
+                TenantName = tenantLookup.TryGetValue(contract.TenantId, out var endingTenant) ? endingTenant : $"(id={contract.TenantId})",
+                UnitName = roomName ?? garageSpotName ?? string.Empty,
+                IsGarageSpot = garageSpotName != null,
+                EndDate = ending.EndDate,
+                DaysLeft = ending.DaysLeft
+            });
+        }
+
         // --- 2. Recálculo de Pagos Pendientes (Automático) ---
         var contracts = _db.RentalContracts
             .Include(c => c.ExpenseOverrides)
@@ -664,6 +701,7 @@ public class DashboardViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasNoPendingPayments));
         OnPropertyChanged(nameof(HasNoAvailableRooms));
         OnPropertyChanged(nameof(HasNoMissingContracts));
+        OnPropertyChanged(nameof(HasNoUpcomingContractEndings));
 
         Console.WriteLine($"[DASH] Refresh complete. PendingPayments={PendingPayments.Count}, TimeSinceLastNotif={(DateTime.Now - _lastNotificationTime).TotalHours:F1}h");
 

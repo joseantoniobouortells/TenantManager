@@ -92,6 +92,12 @@
     <system:String x:Key="NoExpensesInPeriodMsg">No hay gastos en este periodo</system:String>
     <system:String x:Key="PendingPaymentsTitle">Cuotas Pendientes</system:String>
     <system:String x:Key="AllUpToDateMsg">✅ Todo al día</system:String>
+    <system:String x:Key="UpcomingContractEndingsTitle">Contratos Próximos a Terminar</system:String>
+    <system:String x:Key="NoUpcomingContractEndingsMsg">Ningún contrato termina en los próximos 60 días.</system:String>
+    <system:String x:Key="EndsTodayText">Hoy</system:String>
+    <system:String x:Key="OneDayLeftText">1 día</system:String>
+    <system:String x:Key="DaysLeftText">días</system:String>
+    <system:String x:Key="NoUnitText">(Sin unidad)</system:String>
     <system:String x:Key="TotalText">Total</system:String>
     <system:String x:Key="EstimatedIncomeTitle">Ingresos Previstos</system:String>
     <system:String x:Key="NextMonthText">Próximo Mes</system:String>
