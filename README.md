@@ -61,14 +61,10 @@ The application is distributed as a self-contained executable for Windows, macOS
 3. The application will be installed in your Program Files and a shortcut will be added to your Start Menu.
 
 ### macOS (Apple Silicon & Intel)
-1. Download `TenantManager-macOS-ARM64.dmg` (for M1/M2/M3) or `TenantManager-macOS-Intel.dmg`.
-2. Double-click the `.dmg` file to mount it.
-3. Drag and drop the `Tenant Manager` app into the `Applications` folder shortcut provided in the window.
-4. **Security Notice (Unidentified Developer):** Because the application is not signed with an Apple Developer Certificate, macOS Gatekeeper will block it by default. To allow it to run, open your Terminal and execute this command to clear the quarantine flag:
-   ```bash
-   xattr -cr /Applications/TenantManager.app
-   ```
-   *After running this, you can open the app normally from Launchpad or Applications.*
+1. Download `TenantManager-macOS-ARM64.pkg` (Apple Silicon) or `TenantManager-macOS-Intel.pkg` (Intel).
+2. Double-click the `.pkg` file and follow the installer steps. An administrator password is required.
+3. **Security Notice (Unidentified Developer):** The installer is not signed with an Apple Developer certificate, so macOS may block it the first time you open it. If so, go to **System Settings > Privacy & Security**, click **Open Anyway** next to the installer's name, and confirm.
+4. Open `TenantManager` from the `Applications` folder. The installer clears the quarantine flag from the installed app, so no Terminal commands are needed.
 
 ### Linux
 1. Download `TenantManager-Linux-x64.tar.gz`.

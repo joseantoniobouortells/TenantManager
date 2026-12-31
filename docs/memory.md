@@ -352,3 +352,7 @@
     - *Cambio fuera de los huecos:* Los tres lugares coinciden siempre. La lista y el asistente cambian respecto a antes en los contratos con una prórroga que termina antes que el contrato base: ahora siguen activos hasta el fin del contrato, como en el Panel. El asistente también da activo un contrato con una prórroga sin fin ya iniciada.
     - *Vigencia y fecha mostrada son independientes:* `GetEffectiveEndDate` y la fecha de fin de la lista no cambian. Con una prórroga sin fin, o que termina antes que otro periodo, un contrato puede figurar activo aunque la fecha mostrada ya haya pasado.
     - *Reloj opcional:* `Func<DateTimeOffset>? clock` en los constructores de `SemanticQueryExecutor`, `DashboardViewModel` y `ContractListViewModel`; por defecto, la hora actual.
+132. **Retirada del Registro de Depuración de Ajustes y README de macOS (P-034, 31-12-2026):**
+    - *Problema:* `SettingsPersistence` y `SettingsViewModel` escribían los ajustes completos en `settings_debug.log`, en una ruta personal fija dentro del código.
+    - *Decisión:* Se elimina el registro sin sustituirlo. Los errores al leer o guardar ajustes se siguen ignorando a propósito: al leer se usan los valores por defecto y la aplicación no se cierra. `src/` no debe contener rutas `/Users/`, tampoco en ejemplos de mensajes.
+    - *README:* La instalación en macOS describe los PKG publicados, `TenantManager-macOS-ARM64.pkg` y `TenantManager-macOS-Intel.pkg` (`artifact_name` en `release.yml`), sin pasos de terminal (ver entrada 96).

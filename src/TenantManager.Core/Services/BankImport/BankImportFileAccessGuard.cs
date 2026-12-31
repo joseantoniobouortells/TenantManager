@@ -86,7 +86,7 @@ public static class BankImportFileAccessGuard
 
         var trimmed = filePath.Trim();
         if (!Path.IsPathFullyQualified(trimmed))
-            return Fail("relative_path_not_allowed", "filePath must be an absolute path (for example, /Users/<user>/Downloads/statement.xlsx on macOS; '~' is not expanded).");
+            return Fail("relative_path_not_allowed", "filePath must be an absolute path (for example, <home folder>/Downloads/statement.xlsx with the home folder written in full; '~' is not expanded).");
 
         string fullPath;
         try
