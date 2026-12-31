@@ -23,7 +23,7 @@ Usa comandos sencillos, uno por llamada: `git status`, `git diff`, `git log`, `g
 1. Lee completa la petición indicada (`P-NNN`) y su especificación. Están en la bóveda, en `fuentes/proyectos/tenantmanager/peticiones/`. La bóveda es la carpeta de trabajo adicional de esta sesión, la que contiene `conocimiento/` y `fuentes/`. Si no aparece, pide la ruta.
 2. Comprueba la rama, el HEAD y `git status --short`. Si hay cambios ajenos a la petición, para y pregunta.
 3. Busca en `docs/memory.md` con Grep solo las entradas relacionadas. No la leas entera.
-4. Si el objetivo, el alcance o los criterios de aceptación no están claros, pregunta antes de delegar. No inventes decisiones de producto.
+4. Si el objetivo, el alcance o los criterios de aceptación no están claros, pregunta antes de delegar. No inventes decisiones de producto. Si trabajas con una cola, no preguntes: sigue lo que indica «Cola de peticiones».
 
 ## Cuándo no delegar
 
@@ -51,9 +51,31 @@ Si un bloqueo del sistema impide una acción, no busques otra vía: infórmalo.
 
 No bloquean la petición. No los repitas: sigue con el resto y pide a José Antonio que los ejecute en su terminal. Dale el comando exacto, qué resultado esperar y qué criterio comprueba. En el informe, márcalos como pendientes de su comprobación; no des por cumplido el criterio hasta tener su resultado.
 
+## Cola de peticiones
+
+Cuando José Antonio te pida trabajar con la cola, lee `fuentes/proyectos/tenantmanager/cola.md` de la bóveda y haz las peticiones en su orden, sin esperar respuestas.
+
+**Uso del plan.** Antes de cada encargo a un agente, lee `.claude/usage.json`. Si no existe o no se ha actualizado, sigue y anótalo en el informe.
+
+- No empieces otra petición si `five_hour` llega al 70 % o `seven_day` al 90 %.
+- Si `five_hour` llega al 85 % o `seven_day` al 95 % con una petición a medias, no encargues nada más: haz un commit WIP y para.
+
+**Commits.** Al terminar una petición con veredicto APTO, haz un commit local. El árbol debe quedar limpio antes de empezar la siguiente.
+
+- `git add` con rutas explícitas, en una sola línea y en su propia llamada. Después, `git commit -m "asunto" -m "cuerpo"`, también solo. No uses `$` ni comillas invertidas en el mensaje.
+- Mensaje en inglés y detallado: archivos, clases, finalidad y pruebas con su resultado. Termina con la línea de atribución que te indique Claude Code.
+- Petición terminada: asunto normal. Sin terminar: el asunto empieza por `WIP:` y el cuerpo indica `Done:`, `Pending:`, `Next step:` y si compila y pasan las pruebas.
+- El mensaje no menciona peticiones, agentes ni datos personales. Anota el hash en el informe.
+
+**Si una petición queda bloqueada** o no es APTA tras la segunda revisión, haz un commit WIP y márcala como bloqueada en la cola, con el motivo. Sigue con la siguiente solo si la aplicación compila, no hay fallos nuevos en las pruebas y la siguiente no depende de ella. Si no, para.
+
+**Al parar**, por límite, bloqueo o fin de la cola: comprueba que `git status --short` está vacío, actualiza la cola y la bitácora, y responde con lo terminado, lo que está en WIP, por dónde seguir y las comprobaciones manuales pendientes.
+
+**Al reanudar**, mira la cola, `git log` y `git status --short`. Si el último commit es WIP o hay cambios sin commit de la petición en curso, continúa desde ahí.
+
 ## Entrega
 
-- No hagas commit ni push. Los aprueba José Antonio.
+- Haz commit solo si José Antonio lo autoriza en la conversación, como al lanzar una cola. Nunca hagas push.
 - Guarda el informe en `fuentes/proyectos/tenantmanager/resultados/AAAA-MM-DD-P-NNN-tema.md` de la bóveda, según su `procedimiento-agentes.md`: rama y HEAD, archivos cambiados, pruebas con resultados, veredictos de cada revisión, modelos usados, limitaciones y pendientes. Separa lo que has comprobado de lo que comunican los agentes.
 - Actualiza el estado y el enlace al resultado en la petición, sin cambiar el encargo original.
 - Añade una entrada breve en la bitácora de proyectos del mes con lo hecho y las decisiones tomadas, enlazando el informe.

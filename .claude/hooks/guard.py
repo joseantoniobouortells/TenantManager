@@ -1,11 +1,13 @@
 """Role limits for the TenantManager agent team (PreToolUse hook).
 
 Exit code 2 blocks the tool call and shows stderr to the agent.
-Sessions that do not use one of the team roles are not restricted here.
+Sessions that do not use one of the team roles are only asked before a commit.
 """
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 
 ROLES = {"orquestador", "implementador", "tester", "revisor"}
@@ -70,10 +72,57 @@ def check_edit(role, raw_path, cwd, root):
     block(f"the {role} is read-only.")
 
 
-def check_command(role, tool_input):
+def check_git_write(command, root):
+    """Local commits by the orquestador: explicit paths, -m messages and feature branches only."""
+    if re.search(r"[`$]", command):
+        block("commit commands cannot contain $ or backticks.")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = list(lexer)
+    if any(re.fullmatch(r"[();<>|&]+", w) for w in words):
+        block("run git add and git commit on their own, one per call.")
+    if words[:2] == ["git", "add"]:
+        if "\n" in command:
+            block("git add must be a single line.")
+        paths = words[2:]
+        if not paths or any(w.startswith(("-", ":", "/", "~")) or ".." in w or w in (".", "*") for w in paths):
+            block("git add needs explicit repository paths, without options.")
+        if any(re.match(r"(\./)*\.claude(/|$)", w) for w in paths):
+            block("the team cannot commit changes to .claude/.")
+        return
+    options = words[2:]
+    if not options or len(options) % 2 or any(w != "-m" for w in options[::2]):
+        block('use only: git commit -m "subject" -m "body".')
+    branch = subprocess.run(
+        ["git", "-C", root, "branch", "--show-current"], capture_output=True, text=True, timeout=10
+    ).stdout.strip()
+    if not branch.startswith("feature/"):
+        block("commits are only allowed on feature/ branches.")
+
+
+def decide(decision, reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
+    }}))
+
+
+def ask_before_commit(tool_input):
+    """Sessions outside the team keep asking the user before each commit."""
+    if re.search(r"\bgit\b[^|;&]*\bcommit\b", tool_input.get("command", "")):
+        decide("ask", "Commits in this repository need your approval.")
+
+
+def check_command(role, tool_input, root):
     if tool_input.get("dangerouslyDisableSandbox"):
         block("commands must run inside the sandbox.")
     command = tool_input.get("command", "").strip()
+    if role == "orquestador" and re.match(r"git (add|commit)\b", command):
+        check_git_write(command, root)
+        decide("allow", "Local commit by the orquestador on a feature branch.")
+        return
     simplified = re.sub(r"2>&1|2>\s*/dev/null", " ", command)
     # Quoted text cannot start another command, except for $ and backticks.
     if re.search(r"[`<>\n]|\$\(|\$\{", simplified):
@@ -97,12 +146,14 @@ def main():
     data = json.load(sys.stdin)
     role = data.get("agent_type")
     if role not in ROLES:
+        if data.get("tool_name") == "Bash":
+            ask_before_commit(data.get("tool_input") or {})
         return
     root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     tool = data.get("tool_name")
     tool_input = data.get("tool_input") or {}
     if tool == "Bash":
-        check_command(role, tool_input)
+        check_command(role, tool_input, root)
     elif tool in ("Edit", "Write", "NotebookEdit"):
         path = tool_input.get("file_path") or tool_input.get("notebook_path")
         check_edit(role, path, data.get("cwd") or root, root)

@@ -17,7 +17,6 @@
       "Bash(git show *)"
     ],
     "ask": [
-      "Bash(git commit *)",
       "Bash(git push *)"
     ],
     "deny": [
@@ -62,5 +61,9 @@
         ]
       }
     ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "python3 -I \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/usage.py\""
   }
 }
