@@ -416,6 +416,7 @@ public class BankStatementImportPreviewTests : IDisposable
     public async Task EndToEnd_McpBridge_BankPreview_ListCategoriesAndExpenses_PathErrors_AppClosed_AndZeroWrites()
     {
         var fixture = CreateFictitiousExpenseDb();
+        SqliteConnection.ClearAllPools();
         var hashBefore = ComputeSha256(fixture.DbPath);
         var tokenPath = Path.Combine(_tempDir, "mcp-token");
         var token = McpTokenStore.GetOrCreateToken(tokenPath);

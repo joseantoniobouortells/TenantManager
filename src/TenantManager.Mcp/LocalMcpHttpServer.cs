@@ -146,6 +146,14 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
             builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
+            // The generic host logs any startup exception as an error before rethrowing it. A busy port is an
+            // expected outcome reported through Status, so mute that category only while starting.
+            // Unexpected startup failures are logged explicitly in the catch block below.
+            var isHostStarting = true;
+            builder.Logging.AddFilter(
+                "Microsoft.Extensions.Hosting.Internal.Host",
+                level => level >= LogLevel.Warning && !Volatile.Read(ref isHostStarting));
+
             // Prevent embedded Kestrel host from hooking process-wide SIGINT/SIGTERM/ProcessExit handlers.
             builder.Services.AddSingleton<IHostLifetime, NoOpHostLifetime>();
 
@@ -223,6 +231,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             try
             {
                 await app.StartAsync(startToken).ConfigureAwait(false);
+                Volatile.Write(ref isHostStarting, false);
             }
             catch (OperationCanceledException)
             {
@@ -242,6 +251,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                app.Logger.LogError(ex, "Local MCP HTTP server failed to start.");
                 await DisposeAppBoundedAsync(app, DefaultDisposeTimeout).ConfigureAwait(false);
                 SetState(McpServerStatus.Error, 0, string.Empty, $"Failed to start MCP HTTP server: {ex.Message}");
                 return false;
