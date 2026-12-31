@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -11,6 +12,21 @@ namespace TenantManager.App.Views
         public ExpensesView()
         {
             InitializeComponent();
+        }
+
+        private async void ExportCsv_Click(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is not MainViewModel vm) return;
+
+            try
+            {
+                if (await CsvFileSaver.SaveAsync(this, vm.ExpenseList.CreateCsvExport()))
+                    vm.ExpenseList.HasExportError = false;
+            }
+            catch (Exception)
+            {
+                vm.ExpenseList.HasExportError = true;
+            }
         }
 
         private async void BrowseFile_Click(object? sender, RoutedEventArgs e)

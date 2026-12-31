@@ -6,6 +6,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Export;
 
 namespace TenantManager.App.ViewModels;
 
@@ -37,10 +38,15 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private string _editFilePath = string.Empty;
     private byte[]? _editFileContent;
     private int _currentPropertyId;
+    private bool _hasExportError;
 
-    public ExpenseInvoiceListViewModel()
+    public ExpenseInvoiceListViewModel() : this(new AppDbContext())
     {
-        _db = new AppDbContext();
+    }
+
+    public ExpenseInvoiceListViewModel(AppDbContext db)
+    {
+        _db = db;
         Invoices = new ObservableCollection<ExpenseInvoice>();
         AvailableCategories = new ObservableCollection<ExpenseCategory>();
         FilterCategories = new ObservableCollection<ExpenseCategory>();
@@ -328,7 +334,25 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         {
             Invoices.Add(inv);
         }
+
+        HasExportError = false;
+        OnPropertyChanged(nameof(CanExportCsv));
     }
+
+    public bool CanExportCsv => Invoices.Count > 0;
+
+    public bool HasExportError
+    {
+        get => _hasExportError;
+        set => SetProperty(ref _hasExportError, value);
+    }
+
+    /// <summary>Exports the expenses shown in the list, in the same order.</summary>
+    public CsvExportFile CreateCsvExport(bool? isSpanish = null, DateTime? today = null) =>
+        ListCsvExporter.ExportExpenses(
+            Invoices,
+            isSpanish ?? SettingsPersistence.LoadSettings().Language == "es",
+            today ?? DateTime.Today);
 
     private void StartNewInvoice()
     {

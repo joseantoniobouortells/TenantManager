@@ -272,6 +272,14 @@
     <system:String x:Key="DeleteCategoryButton">&#x1F5D1;&#xFE0F; Eliminar</system:String>
     <system:String x:Key="SaveCategoryButton">Guardar Categoría</system:String>
 
+    <!-- Exportación a CSV (Pagos y Gastos) -->
+    <system:String x:Key="ExportCsvButton">Exportar CSV</system:String>
+    <system:String x:Key="ExportPaymentsCsvTooltip">Guardar en un archivo CSV los pagos registrados que se ven en la lista</system:String>
+    <system:String x:Key="ExportExpensesCsvTooltip">Guardar en un archivo CSV los gastos que se ven en la lista</system:String>
+    <system:String x:Key="ExportCsvDialogTitle">Exportar a CSV</system:String>
+    <system:String x:Key="CsvFileTypeName">Archivo CSV</system:String>
+    <system:String x:Key="ExportCsvError">No se pudo guardar el archivo CSV. Comprueba que tienes permiso para escribir en la carpeta y que el archivo no está abierto en otro programa.</system:String>
+
     <!-- Vista Viviendas -->
     <system:String x:Key="PropertiesTitle">Viviendas</system:String>
     <system:String x:Key="NewPropertyButton">Nueva Vivienda</system:String>

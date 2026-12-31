@@ -10,11 +10,21 @@
         <DockPanel IsEnabled="{Binding PaymentList.IsMainContentEnabled}">
 
             <!-- Title -->
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0 0 0 24">
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Margin="0 0 0 24">
                 <TextBlock Grid.Column="0" Classes="H1" Text="{DynamicResource PaymentsTitle}" Margin="0" VerticalAlignment="Center" />
                 <TextBox Grid.Column="1" Text="{Binding PaymentList.SearchQuery}" PlaceholderText="{DynamicResource SearchPaymentPlaceholder}" Width="220" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0 0 12 0" />
-                <Button Grid.Column="2" Content="{DynamicResource NewPaymentButton}" Command="{Binding PaymentList.NewPaymentCommand}" Classes="Primary" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Content="{DynamicResource ExportCsvButton}" Click="ExportCsv_Click" IsEnabled="{Binding PaymentList.CanExportCsv}" Classes="Action" ToolTip.Tip="{DynamicResource ExportPaymentsCsvTooltip}" VerticalAlignment="Center" Margin="0 0 12 0" />
+                <Button Grid.Column="3" Content="{DynamicResource NewPaymentButton}" Command="{Binding PaymentList.NewPaymentCommand}" Classes="Primary" VerticalAlignment="Center" />
             </Grid>
+
+            <TextBlock DockPanel.Dock="Top"
+                       Text="{DynamicResource ExportCsvError}"
+                       IsVisible="{Binding PaymentList.HasExportError}"
+                       Foreground="{DynamicResource DangerBrush}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap"
+                       Margin="0 0 0 16" />
 
             <!-- EDIT FORM (shown when editing an existing record or registering a pending) -->
             <Border DockPanel.Dock="Top" Classes="Card" IsVisible="{Binding PaymentList.IsEditing}" Margin="0 0 0 16">

@@ -272,6 +272,14 @@
     <system:String x:Key="DeleteCategoryButton">&#x1F5D1;&#xFE0F; Delete</system:String>
     <system:String x:Key="SaveCategoryButton">Save Category</system:String>
 
+    <!-- CSV export (Payments and Expenses) -->
+    <system:String x:Key="ExportCsvButton">Export CSV</system:String>
+    <system:String x:Key="ExportPaymentsCsvTooltip">Save the recorded payments shown in the list to a CSV file</system:String>
+    <system:String x:Key="ExportExpensesCsvTooltip">Save the expenses shown in the list to a CSV file</system:String>
+    <system:String x:Key="ExportCsvDialogTitle">Export to CSV</system:String>
+    <system:String x:Key="CsvFileTypeName">CSV file</system:String>
+    <system:String x:Key="ExportCsvError">The CSV file could not be saved. Check that you can write to the folder and that the file is not open in another program.</system:String>
+
     <!-- Properties View -->
     <system:String x:Key="PropertiesTitle">Properties</system:String>
     <system:String x:Key="NewPropertyButton">New Property</system:String>

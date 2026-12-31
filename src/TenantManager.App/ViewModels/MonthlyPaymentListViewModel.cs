@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
+using TenantManager.Core.Services.Export;
 using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.App.ViewModels;
@@ -13,6 +14,8 @@ public class PaymentDisplayItem
 {
     public MonthlyPayment Payment { get; init; } = null!;
     public string TenantName { get; set; } = string.Empty;
+    /// <summary>True when TenantName shows the internal id because the tenant no longer exists.</summary>
+    public bool IsTenantUnknown { get; init; }
 }
 
 public class MonthlyPaymentListViewModel : ViewModelBase
@@ -51,6 +54,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private string _explanationTitle = string.Empty;
     private string _explanationText = string.Empty;
     private ChargeExplanationResult? _currentExplanation;
+    private bool _hasExportError;
 
     private int _currentPropertyId;
 
@@ -452,7 +456,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             _allPayments.Add(new PaymentDisplayItem
             {
                 Payment = payment,
-                TenantName = tenantLookup.TryGetValue(payment.TenantId, out var name) ? name : $"(id={payment.TenantId})"
+                TenantName = tenantLookup.TryGetValue(payment.TenantId, out var name) ? name : $"(id={payment.TenantId})",
+                IsTenantUnknown = name == null
             });
         }
 
@@ -619,7 +624,29 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         Payments.Clear();
         foreach (var inv in filtered)
             Payments.Add(inv);
+
+        HasExportError = false;
+        OnPropertyChanged(nameof(CanExportCsv));
     }
+
+    // ─── CSV export ──────────────────────────────────────────────────────────
+
+    public bool CanExportCsv => Payments.Count > 0;
+
+    public bool HasExportError
+    {
+        get => _hasExportError;
+        set => SetProperty(ref _hasExportError, value);
+    }
+
+    /// <summary>
+    /// Exports the saved payments shown in the list, in the same order. Computed pending charges are not included.
+    /// </summary>
+    public CsvExportFile CreateCsvExport(bool? isSpanish = null, DateTime? today = null) =>
+        ListCsvExporter.ExportPayments(
+            Payments.Select(p => new PaymentCsvRow(p.IsTenantUnknown ? string.Empty : p.TenantName, p.Payment)),
+            isSpanish ?? SettingsPersistence.LoadSettings().Language == "es",
+            today ?? DateTime.Today);
 
     // ─── Register pending payment ────────────────────────────────────────────
 

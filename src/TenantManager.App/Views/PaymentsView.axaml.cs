@@ -1,6 +1,8 @@
+using System;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using TenantManager.App.ViewModels;
 
 namespace TenantManager.App.Views
@@ -10,6 +12,21 @@ namespace TenantManager.App.Views
         public PaymentsView()
         {
             InitializeComponent();
+        }
+
+        private async void ExportCsv_Click(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is not MainViewModel vm) return;
+
+            try
+            {
+                if (await CsvFileSaver.SaveAsync(this, vm.PaymentList.CreateCsvExport()))
+                    vm.PaymentList.HasExportError = false;
+            }
+            catch (Exception)
+            {
+                vm.PaymentList.HasExportError = true;
+            }
         }
 
         private void ListBox_KeyDown(object? sender, KeyEventArgs e)
