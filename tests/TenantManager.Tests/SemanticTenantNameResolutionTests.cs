@@ -67,16 +67,16 @@ public class SemanticTenantNameResolutionTests
         // Arrange
         var tenants = new List<Tenant>
         {
-            new Tenant { FullName = "Erik Artigas Reverter" },
-            new Tenant { FullName = "Namratha Sharma" }
+            new Tenant { FullName = "Dario Montalban Quiroga" },
+            new Tenant { FullName = "Priyanka Sharma" }
         };
 
         // Act
-        var match = Resolve("Erik Artigas", tenants, isSpanish: true, out var clarification);
+        var match = Resolve("Dario Montalban", tenants, isSpanish: true, out var clarification);
 
         // Assert
         Assert.NotNull(match);
-        Assert.Equal("Erik Artigas Reverter", match.FullName);
+        Assert.Equal("Dario Montalban Quiroga", match.FullName);
         Assert.Null(clarification);
     }
 
@@ -86,15 +86,15 @@ public class SemanticTenantNameResolutionTests
         // Arrange
         var tenants = new List<Tenant>
         {
-            new Tenant { FullName = "Erik Artigas" }
+            new Tenant { FullName = "Dario Montalban" }
         };
 
         // Act
-        var match = Resolve("Erik Artigas", tenants, isSpanish: true, out var clarification);
+        var match = Resolve("Dario Montalban", tenants, isSpanish: true, out var clarification);
 
         // Assert
         Assert.NotNull(match);
-        Assert.Equal("Erik Artigas", match.FullName);
+        Assert.Equal("Dario Montalban", match.FullName);
     }
 
     [Fact]
@@ -103,15 +103,15 @@ public class SemanticTenantNameResolutionTests
         // Arrange
         var tenants = new List<Tenant>
         {
-            new Tenant { FullName = "Erik Artigas Reverter" }
+            new Tenant { FullName = "Dario Montalban Quiroga" }
         };
 
         // Act
-        var match = Resolve("erik artigas", tenants, isSpanish: true, out var clarification);
+        var match = Resolve("dario montalban", tenants, isSpanish: true, out var clarification);
 
         // Assert
         Assert.NotNull(match);
-        Assert.Equal("Erik Artigas Reverter", match.FullName);
+        Assert.Equal("Dario Montalban Quiroga", match.FullName);
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public class SemanticTenantNameResolutionTests
         // Arrange
         var tenants = new List<Tenant>
         {
-            new Tenant { FullName = "Erik Artigas Reverter" }
+            new Tenant { FullName = "Dario Montalban Quiroga" }
         };
 
         // Act
@@ -155,19 +155,19 @@ public class SemanticTenantNameResolutionTests
         // Arrange
         var tenants = new List<Tenant>
         {
-            new Tenant { FullName = "Erik Artigas" },
-            new Tenant { FullName = "Erik Bou" }
+            new Tenant { FullName = "Dario Montalban" },
+            new Tenant { FullName = "Dario Bou" }
         };
 
         // Act
-        var match = Resolve("Erik", tenants, isSpanish: true, out var clarification);
+        var match = Resolve("Dario", tenants, isSpanish: true, out var clarification);
 
         // Assert
         Assert.Null(match);
         Assert.NotNull(clarification);
         Assert.Contains("varios inquilinos", clarification);
-        Assert.Contains("Erik Artigas", clarification);
-        Assert.Contains("Erik Bou", clarification);
+        Assert.Contains("Dario Montalban", clarification);
+        Assert.Contains("Dario Bou", clarification);
     }
 
     [Fact]
@@ -180,8 +180,8 @@ public class SemanticTenantNameResolutionTests
         db.Properties.AddRange(propActive, propOther);
         await db.SaveChangesAsync();
 
-        var tenantActive = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = propActive.Id };
-        var tenantOther = new Tenant { FullName = "Erik Artigas", PropertyId = propOther.Id };
+        var tenantActive = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = propActive.Id };
+        var tenantOther = new Tenant { FullName = "Dario Montalban", PropertyId = propOther.Id };
         db.Tenants.AddRange(tenantActive, tenantOther);
         await db.SaveChangesAsync();
 
@@ -194,7 +194,7 @@ public class SemanticTenantNameResolutionTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = propActive.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario" }
             }
         };
 
@@ -211,7 +211,7 @@ public class SemanticTenantNameResolutionTests
 
         Assert.Single(items);
         var first = Assert.IsType<SemanticTenantResult>(items[0]);
-        Assert.Equal("Erik Artigas Reverter", first.FullName);
+        Assert.Equal("Dario Montalban Quiroga", first.FullName);
     }
 
     [Fact]
@@ -223,7 +223,7 @@ public class SemanticTenantNameResolutionTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room 1", PropertyId = prop.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -248,7 +248,7 @@ public class SemanticTenantNameResolutionTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "effectiveMoveOutDate" },
             Limit = 1
@@ -267,7 +267,7 @@ public class SemanticTenantNameResolutionTests
 
         Assert.Single(items);
         var first = Assert.IsType<SemanticTenantResult>(items[0]);
-        Assert.Equal("Erik Artigas Reverter", first.FullName);
+        Assert.Equal("Dario Montalban Quiroga", first.FullName);
         Assert.Equal(new DateTimeOffset(2026, 8, 31, 0, 0, 0, TimeSpan.Zero), first.EffectiveMoveOutDate);
     }
 
@@ -319,7 +319,7 @@ public class SemanticTenantNameResolutionTests
         var tenants = new List<Tenant>
         {
             new Tenant { FullName = "María García" },
-            new Tenant { FullName = "Erik Artigas" }
+            new Tenant { FullName = "Dario Montalban" }
         };
 
         var match = Resolve("Pepe", tenants, isSpanish: true, out var clarification);
@@ -329,7 +329,7 @@ public class SemanticTenantNameResolutionTests
         Assert.DoesNotContain("Debug", clarification);
         Assert.DoesNotContain("targetNorm", clarification);
         Assert.Contains("No encuentro ningún inquilino llamado Pepe", clarification);
-        Assert.Contains("María García, Erik Artigas", clarification);
+        Assert.Contains("María García, Dario Montalban", clarification);
     }
 
     [Fact]
@@ -338,7 +338,7 @@ public class SemanticTenantNameResolutionTests
         var tenants = new List<SemanticTenantResult>
         {
             new SemanticTenantResult { FullName = "María García", CurrentRoom = "Habitación 1", Active = true },
-            new SemanticTenantResult { FullName = "Erik Artigas", CurrentRoom = "Habitación 2", Active = true }
+            new SemanticTenantResult { FullName = "Dario Montalban", CurrentRoom = "Habitación 2", Active = true }
         };
 
         var plan = new SemanticQueryPlan
@@ -357,7 +357,7 @@ public class SemanticTenantNameResolutionTests
 
         Assert.Contains("Inquilinos actuales:", answer);
         Assert.Contains("María García (Habitación 1)", answer);
-        Assert.Contains("Erik Artigas (Habitación 2)", answer);
+        Assert.Contains("Dario Montalban (Habitación 2)", answer);
     }
 
     [Fact]

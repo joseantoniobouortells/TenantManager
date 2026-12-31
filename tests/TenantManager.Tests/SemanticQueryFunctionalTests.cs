@@ -320,7 +320,7 @@ public class SemanticQueryFunctionalTests
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room", PropertyId = property.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -351,7 +351,7 @@ public class SemanticQueryFunctionalTests
             ""resource"": ""tenants"",
             ""operation"": ""lookup"",
             ""filters"": [
-                { ""field"": ""fullName"", ""operator"": ""contains"", ""value"": ""Erik Artigas"" }
+                { ""field"": ""fullName"", ""operator"": ""contains"", ""value"": ""Dario Montalban"" }
             ],
             ""confidence"": 0.95
         }";
@@ -359,7 +359,7 @@ public class SemanticQueryFunctionalTests
         var (service, _) = BuildService(planJson, db);
 
         // Act
-        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Cuando se va Erik Artigas?", null, property.Id);
+        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Cuando se va Dario Montalban?", null, property.Id);
 
         // Assert
         Assert.True(isSpanish);
@@ -408,17 +408,17 @@ public class SemanticQueryFunctionalTests
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        db.Tenants.Add(new Tenant { FullName = "Erik Artigas Reverter", PropertyId = property.Id });
-        db.Tenants.Add(new Tenant { FullName = "Erik Smith", PropertyId = property.Id });
+        db.Tenants.Add(new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = property.Id });
+        db.Tenants.Add(new Tenant { FullName = "Dario Smith", PropertyId = property.Id });
         await db.SaveChangesAsync();
 
-        // The planner parses to lookup for "Erik"
+        // The planner parses to lookup for "Dario"
         var planJson = @"{
             ""language"": ""es"",
             ""resource"": ""tenants"",
             ""operation"": ""lookup"",
             ""filters"": [
-                { ""field"": ""fullName"", ""operator"": ""contains"", ""value"": ""Erik"" }
+                { ""field"": ""fullName"", ""operator"": ""contains"", ""value"": ""Dario"" }
             ],
             ""confidence"": 0.95
         }";
@@ -426,12 +426,12 @@ public class SemanticQueryFunctionalTests
         var (service, _) = BuildService(planJson, db);
 
         // Act
-        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Cuando se va Erik?", null, property.Id);
+        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Cuando se va Dario?", null, property.Id);
 
         // Assert
         Assert.True(isSpanish);
         Assert.Contains("¿A cuál de los siguientes inquilinos se refiere?", answer);
-        Assert.Contains("Erik Artigas Reverter", answer);
-        Assert.Contains("Erik Smith", answer);
+        Assert.Contains("Dario Montalban Quiroga", answer);
+        Assert.Contains("Dario Smith", answer);
     }
 }

@@ -33,7 +33,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room 1", PropertyId = prop.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -58,7 +58,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "effectiveMoveOutDate" },
             Limit = 1
@@ -72,7 +72,7 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("Erik Artigas Reverter tiene previsto dejar la habitación el 2026-08-31", answer);
+        Assert.Contains("Dario Montalban Quiroga tiene previsto dejar la habitación el 2026-08-31", answer);
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room 1", PropertyId = prop.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -121,7 +121,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "effectiveMoveOutDate" },
             Limit = 1
@@ -135,7 +135,7 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("Erik Artigas Reverter is scheduled to move out on 2026-12-31", answer);
+        Assert.Contains("Dario Montalban Quiroga is scheduled to move out on 2026-12-31", answer);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room 303", PropertyId = prop.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -172,7 +172,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "currentRoom" },
             Limit = 1
@@ -186,7 +186,7 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("Erik Artigas Reverter está actualmente en la habitación Room 303", answer);
+        Assert.Contains("Dario Montalban Quiroga está actualmente en la habitación Room 303", answer);
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -220,7 +220,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "moveInDate" },
             Limit = 1
@@ -234,7 +234,7 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("Erik Artigas Reverter moved in on 2025-10-15", answer);
+        Assert.Contains("Dario Montalban Quiroga moved in on 2025-10-15", answer);
     }
 
     [Fact]
@@ -246,7 +246,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -258,7 +258,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "fullName" },
             Limit = 1
@@ -272,7 +272,7 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("El inquilino es Erik Artigas Reverter", answer);
+        Assert.Contains("El inquilino es Dario Montalban Quiroga", answer);
     }
 
     [Fact]
@@ -284,7 +284,7 @@ public class SemanticTenantProjectionsTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -296,7 +296,7 @@ public class SemanticTenantProjectionsTests
             Filters = new List<SemanticQueryFilter>
             {
                 new SemanticQueryFilter { Field = "propertyId", Operator = SemanticQueryOperator.Equals, Value = prop.Id },
-                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Erik Artigas" }
+                new SemanticQueryFilter { Field = "fullName", Operator = SemanticQueryOperator.Equals, Value = "Dario Montalban" }
             },
             Projection = new List<string> { "effectiveMoveOutDate" },
             Limit = 1
@@ -310,6 +310,6 @@ public class SemanticTenantProjectionsTests
 
         // Assert
         Assert.NotNull(answer);
-        Assert.Contains("No hay fecha de salida registrada para Erik Artigas Reverter", answer);
+        Assert.Contains("No hay fecha de salida registrada para Dario Montalban Quiroga", answer);
     }
 }

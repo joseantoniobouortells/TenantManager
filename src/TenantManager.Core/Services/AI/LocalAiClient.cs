@@ -223,7 +223,7 @@ Return JSON ONLY. Do not use markdown. Do not include explanations.{contextHint}
   ""language"": ""es"", // or en
   ""intent"": ""tenant_move_out_date"", // or tenant_current_room, dashboard_summary, available_rooms, pending_or_late_payments, missing_contract_files, unknown
   ""entities"": {{
-    ""tenantName"": ""Erik Artigas"" // if present
+    ""tenantName"": ""Dario Montalban"" // if present
   }},
   ""confidence"": 0.92 // 0.0 to 1.0
 }}";

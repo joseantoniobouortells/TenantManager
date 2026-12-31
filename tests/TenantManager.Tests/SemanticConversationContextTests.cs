@@ -112,7 +112,7 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Alice Marchegiani", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Giulia Bellandi", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -121,7 +121,7 @@ public class SemanticConversationContextTests
             language = "es",
             resource = "tenants",
             operation = "lookup",
-            filters = new[] { new { field = "fullName", @operator = "equals", value = "Alice" } },
+            filters = new[] { new { field = "fullName", @operator = "equals", value = "Giulia" } },
             projection = new[] { "effectiveMoveOutDate" },
             sort = Array.Empty<object>(),
             limit = 20,
@@ -137,18 +137,18 @@ public class SemanticConversationContextTests
         var context = new AssistantContext();
 
         // Act
-        var (answer, _) = await service.ResolveIntentAndGetDataAsync("Cuando se fue Alice?", context, prop.Id);
+        var (answer, _) = await service.ResolveIntentAndGetDataAsync("Cuando se fue Giulia?", context, prop.Id);
 
         // Assert
         Assert.NotNull(context.LastTenantId);
         Assert.Equal(tenant.Id, context.LastTenantId.Value);
-        Assert.Equal("Alice Marchegiani", context.LastTenantDisplayName);
+        Assert.Equal("Giulia Bellandi", context.LastTenantDisplayName);
         Assert.Equal("tenants", context.LastResource);
         Assert.Contains("effectiveMoveOutDate", context.LastProjection);
     }
 
     [Fact]
-    public async Task Context_FollowUpQuery_ReusesAliceAndReplacesProjection()
+    public async Task Context_FollowUpQuery_ReusesGiuliaAndReplacesProjection()
     {
         // Arrange
         using var db = GetMemoryDbContext();
@@ -156,7 +156,7 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Alice Marchegiani", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Giulia Bellandi", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -178,7 +178,7 @@ public class SemanticConversationContextTests
             language = "es",
             resource = "tenants",
             operation = "list",
-            filters = new[] { new { field = "fullName", @operator = "equals", value = "Alice Marchegiani" } },
+            filters = new[] { new { field = "fullName", @operator = "equals", value = "Giulia Bellandi" } },
             projection = new[] { "moveInDate" },
             sort = Array.Empty<object>(),
             limit = 20,
@@ -203,7 +203,7 @@ public class SemanticConversationContextTests
         
         // Assert the prompt contextHint contains the compact structured block
         Assert.Contains("Previous successful query:", sysContent);
-        Assert.Contains("tenantName=Alice Marchegiani", sysContent);
+        Assert.Contains("tenantName=Giulia Bellandi", sysContent);
         Assert.Contains("projection=effectiveMoveOutDate", sysContent);
     }
 
@@ -216,9 +216,9 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenantAlice = new Tenant { FullName = "Alice Marchegiani", PropertyId = prop.Id };
-        var tenantErik = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
-        db.Tenants.AddRange(tenantAlice, tenantErik);
+        var tenantGiulia = new Tenant { FullName = "Giulia Bellandi", PropertyId = prop.Id };
+        var tenantDario = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
+        db.Tenants.AddRange(tenantGiulia, tenantDario);
         await db.SaveChangesAsync();
 
         var context = new AssistantContext
@@ -227,19 +227,19 @@ public class SemanticConversationContextTests
             LastLanguage = "es",
             LastResource = "tenants",
             LastOperation = "lookup",
-            LastTenantId = tenantAlice.Id,
-            LastTenantDisplayName = tenantAlice.FullName,
+            LastTenantId = tenantGiulia.Id,
+            LastTenantDisplayName = tenantGiulia.FullName,
             LastPropertyId = prop.Id
         };
         context.LastProjection.Add("effectiveMoveOutDate");
 
-        // The plan for the override query "Y Erik Artigas?"
+        // The plan for the override query "Y Dario Montalban?"
         var planJson = JsonSerializer.Serialize(new
         {
             language = "es",
             resource = "tenants",
             operation = "lookup",
-            filters = new[] { new { field = "fullName", @operator = "equals", value = "Erik Artigas" } },
+            filters = new[] { new { field = "fullName", @operator = "equals", value = "Dario Montalban" } },
             projection = new[] { "effectiveMoveOutDate" },
             sort = Array.Empty<object>(),
             limit = 20,
@@ -254,11 +254,11 @@ public class SemanticConversationContextTests
         var service = new AiQueryService(db, aiClient);
 
         // Act
-        await service.ResolveIntentAndGetDataAsync("Y Erik Artigas?", context, prop.Id);
+        await service.ResolveIntentAndGetDataAsync("Y Dario Montalban?", context, prop.Id);
 
         // Assert
-        Assert.Equal(tenantErik.Id, context.LastTenantId.Value);
-        Assert.Equal("Erik Artigas Reverter", context.LastTenantDisplayName);
+        Assert.Equal(tenantDario.Id, context.LastTenantId.Value);
+        Assert.Equal("Dario Montalban Quiroga", context.LastTenantDisplayName);
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Alice Marchegiani", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Giulia Bellandi", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -298,7 +298,7 @@ public class SemanticConversationContextTests
 
         // Assert
         Assert.Equal(tenant.Id, context.LastTenantId.Value);
-        Assert.Equal("Alice Marchegiani", context.LastTenantDisplayName);
+        Assert.Equal("Giulia Bellandi", context.LastTenantDisplayName);
     }
 
     [Fact]
@@ -318,7 +318,7 @@ public class SemanticConversationContextTests
             LastResource = "tenants",
             LastOperation = "lookup",
             LastTenantId = 1,
-            LastTenantDisplayName = "Alice Marchegiani",
+            LastTenantDisplayName = "Giulia Bellandi",
             LastPropertyId = prop1.Id
         };
 
@@ -347,9 +347,9 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenantArtigas = new Tenant { FullName = "Erik Artigas", PropertyId = prop.Id };
-        var tenantPradas = new Tenant { FullName = "Erik Pradas", PropertyId = prop.Id };
-        db.Tenants.AddRange(tenantArtigas, tenantPradas);
+        var tenantMontalban = new Tenant { FullName = "Dario Montalban", PropertyId = prop.Id };
+        var tenantMontenegro = new Tenant { FullName = "Dario Montenegro", PropertyId = prop.Id };
+        db.Tenants.AddRange(tenantMontalban, tenantMontenegro);
         await db.SaveChangesAsync();
 
         var context = new AssistantContext
@@ -358,8 +358,8 @@ public class SemanticConversationContextTests
             LastLanguage = "es",
             LastResource = "tenants",
             LastOperation = "list",
-            LastTenantId = tenantArtigas.Id,
-            LastTenantDisplayName = tenantArtigas.FullName,
+            LastTenantId = tenantMontalban.Id,
+            LastTenantDisplayName = tenantMontalban.FullName,
             LastPropertyId = prop.Id
         };
         context.LastProjection.Add("effectiveMoveOutDate");
@@ -370,7 +370,7 @@ public class SemanticConversationContextTests
             language = "es",
             resource = "tenants",
             operation = "list",
-            filters = new[] { new { field = "tenantName", @operator = "equals", value = "Erik Pradas" } },
+            filters = new[] { new { field = "tenantName", @operator = "equals", value = "Dario Montenegro" } },
             projection = new[] { "effectiveMoveOutDate" },
             sort = Array.Empty<object>(),
             limit = 20,
@@ -385,13 +385,13 @@ public class SemanticConversationContextTests
         var service = new AiQueryService(db, aiClient);
 
         // Act
-        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Y Erik Pradas?", context, prop.Id);
+        var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync("Y Dario Montenegro?", context, prop.Id);
 
         // Assert
         // We expect execution to succeed (so answer is formatted, not a validation error)
         Assert.NotNull(answer);
-        Assert.Equal(tenantPradas.Id, context.LastTenantId.Value);
-        Assert.Equal("Erik Pradas", context.LastTenantDisplayName);
+        Assert.Equal(tenantMontenegro.Id, context.LastTenantId.Value);
+        Assert.Equal("Dario Montenegro", context.LastTenantDisplayName);
         Assert.Equal("tenants", context.LastResource);
         Assert.Contains("effectiveMoveOutDate", context.LastProjection);
     }
@@ -462,7 +462,7 @@ public class SemanticConversationContextTests
         db.Properties.Add(prop);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = prop.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = prop.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -483,7 +483,7 @@ public class SemanticConversationContextTests
             LastPropertyId = prop.Id
         };
 
-        // Turn: User asks for total this year: "¿Cuánto me ha ingresado Erik Artigas en total este año?"
+        // Turn: User asks for total this year: "¿Cuánto me ha ingresado Dario Montalban en total este año?"
         // Request DTO (Call 1)
         var requestDtoJson = JsonSerializer.Serialize(new
         {
@@ -503,7 +503,7 @@ public class SemanticConversationContextTests
             operation = "sum",
             filters = new[]
             {
-                new { field = "tenantName", @operator = "equals", value = (object)"Erik Artigas" },
+                new { field = "tenantName", @operator = "equals", value = (object)"Dario Montalban" },
                 new { field = "year", @operator = "equals", value = (object)2026 }
             },
             projection = new[] { "paidAmount" },
@@ -523,13 +523,13 @@ public class SemanticConversationContextTests
 
         // Act
         var (answer, _) = await service.ResolveIntentAndGetDataAsync(
-            "¿Cuánto me ha ingresado Erik Artigas en total este año?", context, prop.Id);
+            "¿Cuánto me ha ingresado Dario Montalban en total este año?", context, prop.Id);
 
         // Assert:
         // Must sum all payments of 2026 (340 + 340 = 680), NOT just September (340)
         Assert.NotNull(answer);
         Assert.Contains("680,00", answer);
-        Assert.Contains("Erik Artigas", answer);
+        Assert.Contains("Dario Montalban", answer);
         Assert.Contains("2026", answer);
         Assert.Equal(2026, context.LastYear);
         Assert.Null(context.LastMonth); // LastMonth must be reset to null when moving to annual context

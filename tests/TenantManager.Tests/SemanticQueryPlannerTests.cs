@@ -184,7 +184,7 @@ public class SemanticQueryPlannerTests
         };
 
         // Act
-        await planner.PlanQueryAsync("¿Y Namratha?", context);
+        await planner.PlanQueryAsync("¿Y Priyanka?", context);
 
         // Assert
         var requestBody = mockHandler.LastRequestBody;

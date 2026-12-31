@@ -20,9 +20,9 @@ public class MockHttpMessageHandler : HttpMessageHandler
 
     public MockHttpMessageHandler(string? responseJson = null)
     {
-        // Default: valid extraction for "Erik Artigas", English, move-out intent
+        // Default: valid extraction for "Dario Montalban", English, move-out intent
         _responseJson = responseJson ?? BuildChoicesJson(
-            "{\"language\":\"en\",\"intent\":\"tenant_move_out_date\",\"confidence\":0.95,\"entities\":{\"tenantName\":\"Erik Artigas\"}}");
+            "{\"language\":\"en\",\"intent\":\"tenant_move_out_date\",\"confidence\":0.95,\"entities\":{\"tenantName\":\"Dario Montalban\"}}");
     }
 
     public static string BuildChoicesJson(string innerContent)
@@ -91,13 +91,13 @@ public class AiQueryServiceTests
     [Fact]
     public async Task MoveOutDate_WithoutExtensions_UsesContractEndDate()
     {
-        var (service, db) = BuildService(LlmJson.MoveOut("Erik Artigas"));
+        var (service, db) = BuildService(LlmJson.MoveOut("Dario Montalban"));
 
         var property = new Property { Name = "P" };
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -111,10 +111,10 @@ public class AiQueryServiceTests
         db.RentalContracts.Add(contract);
         await db.SaveChangesAsync();
 
-        var (result, _) = await service.ResolveIntentAndGetDataAsync("When does Erik Artigas move out?", propertyId: property.Id);
+        var (result, _) = await service.ResolveIntentAndGetDataAsync("When does Dario Montalban move out?", propertyId: property.Id);
 
         Assert.NotNull(result);
-        Assert.Contains("Erik Artigas", result);
+        Assert.Contains("Dario Montalban", result);
         Assert.Contains("move out", result);
         Assert.Contains(contract.EndDate!.Value.ToString("yyyy-MM-dd"), result);
     }
@@ -125,13 +125,13 @@ public class AiQueryServiceTests
     [Fact]
     public async Task MoveOutDate_WithExtensions_UsesLatestExtensionDate()
     {
-        var (service, db) = BuildService(LlmJson.MoveOut("Erik Artigas"));
+        var (service, db) = BuildService(LlmJson.MoveOut("Dario Montalban"));
 
         var property = new Property { Name = "P" };
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -161,7 +161,7 @@ public class AiQueryServiceTests
         db.RentalContractExtensions.Add(latestExt);
         await db.SaveChangesAsync();
 
-        var (result, _) = await service.ResolveIntentAndGetDataAsync("When does Erik Artigas move out?", propertyId: property.Id);
+        var (result, _) = await service.ResolveIntentAndGetDataAsync("When does Dario Montalban move out?", propertyId: property.Id);
 
         Assert.NotNull(result);
         Assert.Contains(latestExt.EndDate!.Value.ToString("yyyy-MM-dd"), result);
@@ -169,18 +169,18 @@ public class AiQueryServiceTests
     }
 
     // -----------------------------------------------------------------------
-    // 3. Spanish follow-up "Y Namratha?" inherits previous move-out intent
+    // 3. Spanish follow-up "Y Priyanka?" inherits previous move-out intent
     // -----------------------------------------------------------------------
     [Fact]
-    public async Task FollowUp_Spanish_YNamratha_InheritsMoveOutIntent()
+    public async Task FollowUp_Spanish_YPriyanka_InheritsMoveOutIntent()
     {
-        var (service, db) = BuildService(LlmJson.MoveOut("Namratha Sharma", "es"));
+        var (service, db) = BuildService(LlmJson.MoveOut("Priyanka Sharma", "es"));
 
         var property = new Property { Name = "P" };
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Namratha Sharma", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Priyanka Sharma", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -201,28 +201,28 @@ public class AiQueryServiceTests
             LastEntityType = "tenantName"
         };
 
-        var (result, isEs) = await service.ResolveIntentAndGetDataAsync("Y Namratha?", ctx, propertyId: property.Id);
+        var (result, isEs) = await service.ResolveIntentAndGetDataAsync("Y Priyanka?", ctx, propertyId: property.Id);
 
         Assert.NotNull(result);
         Assert.True(isEs, "Should respond in Spanish");
-        Assert.Contains("Namratha Sharma", result);
+        Assert.Contains("Priyanka Sharma", result);
         Assert.Contains("deja", result); // Spanish template
         Assert.Contains(contract.EndDate!.Value.ToString("yyyy-MM-dd"), result);
     }
 
     // -----------------------------------------------------------------------
-    // 4. English follow-up "And Namratha?" inherits previous move-out intent
+    // 4. English follow-up "And Priyanka?" inherits previous move-out intent
     // -----------------------------------------------------------------------
     [Fact]
-    public async Task FollowUp_English_AndNamratha_InheritsMoveOutIntent()
+    public async Task FollowUp_English_AndPriyanka_InheritsMoveOutIntent()
     {
-        var (service, db) = BuildService(LlmJson.MoveOut("Namratha Sharma", "en"));
+        var (service, db) = BuildService(LlmJson.MoveOut("Priyanka Sharma", "en"));
 
         var property = new Property { Name = "P" };
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Namratha Sharma", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Priyanka Sharma", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -242,11 +242,11 @@ public class AiQueryServiceTests
             LastLanguage = "en"
         };
 
-        var (result, isEs) = await service.ResolveIntentAndGetDataAsync("And Namratha?", ctx, propertyId: property.Id);
+        var (result, isEs) = await service.ResolveIntentAndGetDataAsync("And Priyanka?", ctx, propertyId: property.Id);
 
         Assert.NotNull(result);
         Assert.False(isEs, "Should respond in English");
-        Assert.Contains("Namratha Sharma", result);
+        Assert.Contains("Priyanka Sharma", result);
         Assert.Contains("move out", result); // English template
     }
 
@@ -256,13 +256,13 @@ public class AiQueryServiceTests
     [Fact]
     public async Task Context_IsUpdatedAfterSuccessfulAnswer()
     {
-        var (service, db) = BuildService(LlmJson.MoveOut("Erik Artigas"));
+        var (service, db) = BuildService(LlmJson.MoveOut("Dario Montalban"));
 
         var property = new Property { Name = "P" };
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         await db.SaveChangesAsync();
 
@@ -276,7 +276,7 @@ public class AiQueryServiceTests
         await db.SaveChangesAsync();
 
         var ctx = new AssistantContext();
-        await service.ResolveIntentAndGetDataAsync("When does Erik Artigas move out?", ctx, propertyId: property.Id);
+        await service.ResolveIntentAndGetDataAsync("When does Dario Montalban move out?", ctx, propertyId: property.Id);
 
         Assert.Equal("tenants_lookup", ctx.LastResolvedIntent);
         Assert.Equal("en", ctx.LastLanguage);
@@ -290,7 +290,7 @@ public class AiQueryServiceTests
     {
         var (service, _) = BuildService(LlmJson.Unknown("es"));
 
-        var (result, _) = await service.ResolveIntentAndGetDataAsync("Y Namratha?", null);
+        var (result, _) = await service.ResolveIntentAndGetDataAsync("Y Priyanka?", null);
 
         // Without a previous context the follow-up cannot be resolved and returns a confidence error
         Assert.NotNull(result);

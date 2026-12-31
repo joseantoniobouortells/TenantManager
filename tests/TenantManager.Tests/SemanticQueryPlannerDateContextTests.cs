@@ -341,7 +341,7 @@ public class SemanticQueryPlannerDateContextTests
     }
 
     // -----------------------------------------------------------------------
-    // Move-out query for Erik Artigas reaches semantic planner path
+    // Move-out query for Dario Montalban reaches semantic planner path
     // -----------------------------------------------------------------------
 
     [Fact]
@@ -353,7 +353,7 @@ public class SemanticQueryPlannerDateContextTests
         db.Properties.Add(property);
         await db.SaveChangesAsync();
 
-        var tenant = new Tenant { FullName = "Erik Artigas Reverter", PropertyId = property.Id };
+        var tenant = new Tenant { FullName = "Dario Montalban Quiroga", PropertyId = property.Id };
         db.Tenants.Add(tenant);
         var room = new Room { Name = "Room 1", PropertyId = property.Id, IsActive = true };
         db.Rooms.Add(room);
@@ -375,7 +375,7 @@ public class SemanticQueryPlannerDateContextTests
             language = "es",
             resource = "tenants",
             operation = "lookup",
-            filters = new[] { new { field = "fullName", @operator = "equals", value = "Erik Artigas" } },
+            filters = new[] { new { field = "fullName", @operator = "equals", value = "Dario Montalban" } },
             projection = Array.Empty<object>(),
             sort = Array.Empty<object>(),
             limit = 20,
@@ -391,7 +391,7 @@ public class SemanticQueryPlannerDateContextTests
 
         // Act
         var (answer, isSpanish) = await service.ResolveIntentAndGetDataAsync(
-            "¿Cuándo se va Erik Artigas?", null, property.Id);
+            "¿Cuándo se va Dario Montalban?", null, property.Id);
 
         // Assert
         Assert.True(isSpanish);
