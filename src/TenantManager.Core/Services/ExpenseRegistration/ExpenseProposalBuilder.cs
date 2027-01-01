@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -25,11 +26,38 @@ internal sealed class ExpenseProposalBuilder
 {
     private const int MaxConceptLength = 200;
 
-    // Whole words of a header normalized by BankColumnMappingDetector. A credit card is not a credit.
+    private const string ChargeWords =
+        "(?:cargos?|debes?|debitos?|adeudos?|gastos?|debits?|charges?|withdrawals?|outflows?)";
+    private const string CreditWords =
+        "(?:abonos?|haber(?:es)?|creditos?|credits?|deposits?|inflows?|ingresos?)";
+
+    // Whole words of a header normalized by BankColumnMappingDetector.
     private static readonly Regex BalanceHeaderRegex = new(
         @"\b(?:saldos?|balances?|disponibles?)\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex CreditHeaderRegex = new(
-        @"\b(?:abonos?|haber|(?<!\btarjetas? (?:de )?)creditos?|credits?(?! cards?\b)|deposits?|inflows?|ingresos?)\b",
+        $@"\b{CreditWords}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // Both words side by side, as in "Cargo/Abono" or "Importe cargo / importe abono". "Abono de gastos" is only a credit.
+    private const string BetweenWords = "(?: (?:y|e|o|u|and|or|eur|euros?|importe|amount))* ";
+    private static readonly Regex ChargeAndCreditHeaderRegex = new(
+        $@"\b(?:{ChargeWords}{BetweenWords}{CreditWords}|{CreditWords}{BetweenWords}{ChargeWords})\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // A minus next to the charge, as in "Cargo (-) / Abono". Read, like the next one, before the punctuation is removed.
+    private const string Dash = @"[\p{Pd}\u2212]";
+    private static readonly Regex ChargeMinusRegex = new(
+        $@"\b{ChargeWords}\s*[(\[]?\s*{Dash}(?!\s*\w)|(?<![\w)\]€][\s(\[]*){Dash}\s*[)\]]?\s*{ChargeWords}\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // A plus, or a dash that does not separate two words as in "Cargo - Abono".
+    private static readonly Regex HeaderSignRegex = new(
+        $@"\+|(?<![\w)\]€]\s*){Dash}|{Dash}(?!\s*[\w(\[])",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // A debit or credit card is neither a charge nor a credit.
+    private static readonly Regex CardHeaderRegex = new(
+        @"\btarjetas? (?:de )?(?:debito|credito)s?(?: (?:[yo] )?(?:de )?(?:debito|credito)s?)*\b" +
+        @"|\b(?:debit|credit)s?(?: (?:(?:and|or) )?(?:debit|credit)s?)* cards?\b",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Func<AppDbContext> _dbFactory;
@@ -70,7 +98,8 @@ internal sealed class ExpenseProposalBuilder
         if (!preview.Ok)
             return Invalid(preview.ErrorMessage ?? "The statement could not be read.");
 
-        var mappingProblem = CheckMapping(preview.AppliedMapping!, preview.DetectedColumns);
+        var mappingProblem = CheckMapping(preview.AppliedMapping!, preview.DetectedColumns) ??
+            CheckChargeSign(preview.AppliedMapping!, preview.DetectedColumns, preview.Rows);
         if (mappingProblem != null)
             return Invalid(mappingProblem);
 
@@ -247,6 +276,8 @@ internal sealed class ExpenseProposalBuilder
             return "The column mapping uses the balance column as the amount.";
         if (amountRole == BankColumnRole.Credit || debitRole == BankColumnRole.Credit)
             return "The column mapping uses the credit column as the charge.";
+        if (IsChargeAndCreditColumn(columns, mapping.CreditColumnIndex))
+            return "The column mapping uses a column with charges and credits as the credit column; map it as the amount.";
 
         // A debit column ignores the sign, so income in a signed amount column would become a charge.
         if (debitRole == BankColumnRole.Amount)
@@ -278,14 +309,65 @@ internal sealed class ExpenseProposalBuilder
                 return column.SuggestedRole;
 
             // The detector only knows complete headers, and the preview depends on its roles. "Saldo contable" is unknown
-            // to it, but here it counts as the balance. NormalizeHeader joins the words around other punctuation, line
-            // breaks, tabs and hard spaces, so they become spaces first: "Saldo(EUR)" would be a single word.
-            var header = BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\s]", " "));
+            // to it, but here it counts as the balance, and "Cargo/Abono" as a signed amount.
+            var header = ReadHeaderWords(column);
             if (BalanceHeaderRegex.IsMatch(header))
                 return BankColumnRole.Balance;
+            if (IsChargeAndCreditColumn(columns, index))
+                return BankColumnRole.Amount;
             return CreditHeaderRegex.IsMatch(header) ? BankColumnRole.Credit : BankColumnRole.Unknown;
         }
     }
+
+    /// <summary>
+    /// The header "Cargo/Abono" does not say which sign the charges have. They are taken as negative only if the file has
+    /// a negative amount in that column, in any of its rows.
+    /// </summary>
+    private static string? CheckChargeSign(
+        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows)
+    {
+        if (!IsChargeAndCreditColumn(columns, mapping.AmountColumnIndex))
+            return null;
+
+        bool hasNegative = rows.Any(r =>
+            BankImportPreviewService.TryParseDecimal(
+                r.RawCells.ElementAtOrDefault(mapping.AmountColumnIndex!.Value) ?? string.Empty, out var value, out _) &&
+            value < 0m);
+        return hasNegative
+            ? null
+            : $"The column with charges and credits (index {mapping.AmountColumnIndex}) has no negative amount in the file, " +
+              "so it is not possible to know which amounts are charges.";
+    }
+
+    private static bool IsChargeAndCreditColumn(IReadOnlyList<BankDetectedColumn> columns, int? index)
+    {
+        var column = columns.FirstOrDefault(c => c.ColumnIndex == index);
+        if (column == null || column.SuggestedRole != BankColumnRole.Unknown)
+            return false;
+
+        var header = ReadHeaderWords(column);
+        return !BalanceHeaderRegex.IsMatch(header) && ChargeAndCreditHeaderRegex.IsMatch(header) &&
+            !SignsContradictNegativeCharges(column.RawHeader);
+    }
+
+    /// <summary>
+    /// "Cargo(+)/Abono(-)" and "Cargo/Abono(-)" say that the negative amounts are income. The only sign accepted is a minus
+    /// next to the charge; with any other, the column still counts as a credit column.
+    /// </summary>
+    private static bool SignsContradictNegativeCharges(string rawHeader)
+    {
+        // The compatibility form also unifies the full-width and small signs.
+        var header = Regex.Replace(rawHeader.Normalize(NormalizationForm.FormKD), @"\p{Mn}", "").ToLowerInvariant();
+        return HeaderSignRegex.IsMatch(ChargeMinusRegex.Replace(header, "/"));
+    }
+
+    /// <summary>
+    /// Normalized header without the names of cards. NormalizeHeader joins the words around other punctuation, symbols,
+    /// line breaks, tabs and hard spaces, so they become spaces first: "Saldo(EUR)" would be a single word.
+    /// </summary>
+    private static string ReadHeaderWords(BankDetectedColumn column) =>
+        CardHeaderRegex.Replace(
+            BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\p{S}\s]", " ")), "card");
 
     private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row, BankColumnMapping mapping)
     {

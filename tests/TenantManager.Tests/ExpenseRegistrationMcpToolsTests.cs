@@ -1239,14 +1239,318 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("-45,13")]
     [InlineData("45,13")]
-    public void A_signed_Cargo_Abono_column_cannot_be_used_as_the_amount(string amount)
+    public void A_Cargo_Abono_column_with_only_positive_amounts_cannot_be_used_as_the_amount(string amount)
     {
         var content = Utf8("Fecha;Concepto;Cargo/Abono;Divisa", $"02/12/2026;Cargo Lira;{amount};EUR");
 
         AssertMappingRejected(content,
             Mapping(amount: 2, currency: 3, debitIsNegative: amount.StartsWith('-')));
+    }
+
+    // ---- P-051: a column that names both the charge and the credit ----
+
+    private static byte[] SignedFile(string columnHeader, params string[] amounts) =>
+        Utf8(amounts.Select((a, i) => $"0{i + 2}/12/2026;Movimiento Lira {i};{a};EUR")
+            .Prepend($"Fecha;Concepto;\"{columnHeader}\";Divisa").ToArray());
+
+    private static string SignedMapping(bool? debitIsNegative = true) =>
+        Mapping(amount: 2, currency: 3, debitIsNegative: debitIsNegative);
+
+    /// <summary>The proposal of the row at the given position, with a sent mapping or none.</summary>
+    private string ProposeRow(byte[] content, string? mapping, int row = 0) =>
+        Statement(content, Rows(Fingerprints(Preview(content, mapping: mapping))[row]), mapping: mapping);
+
+    /// <summary>The whole proposal is refused because of the column, not because of one of its rows.</summary>
+    private string AssertWholeRefusal(byte[] content, string? mapping, int row = 0)
+    {
+        var before = DbHash();
+
+        var error = Error(ProposeRow(content, mapping, row), "invalid_rows");
+
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("proposal").ValueKind);
+        if (error.TryGetProperty("rowIssues", out var issues) && issues.ValueKind == JsonValueKind.Array)
+            Assert.Empty(issues.EnumerateArray());
+        Assert.Equal(before, DbHash());
+        return Str(error, "message");
+    }
+
+    private void AssertRefusedAsIncome(byte[] content, string? mapping, int row)
+    {
+        var before = DbHash();
+
+        var error = Error(ProposeRow(content, mapping, row), "invalid_rows");
+
+        Assert.Equal("income", Str(Assert.Single(error.GetProperty("rowIssues").EnumerateArray()), "code"));
+        Assert.Equal(before, DbHash());
+    }
+
+    /// <summary>The negative row is proposed, the positive one is income and neither column role can be taken.</summary>
+    private void AssertSignedColumnAccepted(string columnHeader)
+    {
+        var content = SignedFile(columnHeader, "-45,13", "310,07");
+
+        var proposed = Ok(ProposeRow(content, SignedMapping()));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+        AssertRefusedAsIncome(content, SignedMapping(), row: 1);
+        AssertWholeRefusal(SignedFile(columnHeader, "45,13"), SignedMapping());
+    }
+
+    public static IEnumerable<object[]> ChargeAndCreditHeaders()
+    {
+        var pairs = new[]
+        {
+            ("Cargo", "Abono"), ("Cargos", "Abonos"), ("Debe", "Haber"), ("Débito", "Crédito"), ("Débitos", "Créditos"),
+            ("Gasto", "Ingreso"), ("Gastos", "Ingresos"), ("Adeudos", "Abonos"), ("Debit", "Credit"),
+            ("Debits", "Credits"), ("Charges", "Credits"), ("Withdrawals", "Deposits"), ("Outflow", "Inflow")
+        };
+        foreach (var (charge, credit) in pairs)
+        {
+            foreach (var separator in new[] { "/", " / ", "-", " - ", " " })
+            {
+                yield return new object[] { charge + separator + credit };
+                yield return new object[] { credit + separator + charge };
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ChargeAndCreditHeaders))]
+    public void A_charge_and_credit_header_can_be_mapped_as_a_signed_amount(string columnHeader) =>
+        AssertSignedColumnAccepted(columnHeader);
+
+    [Theory]
+    [InlineData("CARGO/ABONO")]
+    [InlineData("Cargos y abonos")]
+    [InlineData("Debit and credit")]
+    [InlineData("Importe cargo / importe abono")]
+    [InlineData("Cargos/Abonos (EUR)")]
+    [InlineData("Cargo/\nAbono")]
+    [InlineData("Cargo-Abono")]
+    [InlineData("Cargo - Abono")]
+    [InlineData("Cargo − Abono")]
+    [InlineData("Cargo – Abono")]
+    [InlineData("Abono - Cargo")]
+    [InlineData("Cargo (-) / Abono")]
+    [InlineData("Débito (−) / Crédito")]
+    [InlineData("Debit (-) / Credit")]
+    [InlineData("Cargo (€) - Abono (€)")]
+    [InlineData("Cargo|Abono")]
+    public void A_header_with_allowed_punctuation_or_signs_can_be_mapped_as_a_signed_amount(string columnHeader) =>
+        AssertSignedColumnAccepted(columnHeader);
+
+    [Theory]
+    [InlineData("Cargo(+)/Abono(-)")]
+    [InlineData("Debit (+) / Credit (-)")]
+    [InlineData("Cargo（＋）/Abono")]
+    [InlineData("Cargo+Abono")]
+    [InlineData("Debit+Credit")]
+    [InlineData("Cargo/Abono(-)")]
+    [InlineData("Debit/Credit (-)")]
+    [InlineData("Cargo/Abono-")]
+    [InlineData("Cargo/Abono −")]
+    [InlineData("Cargo/(-)Abono")]
+    [InlineData("Abono (-) / Cargo")]
+    [InlineData("Credit (-) / Debit")]
+    [InlineData("Cargo/Abono (+/-)")]
+    public void A_header_whose_signs_contradict_negative_charges_is_refused(string columnHeader)
+    {
+        var content = SignedFile(columnHeader, "-45,13", "310,07");
+
+        AssertWholeRefusal(content, SignedMapping());
+        AssertWholeRefusal(content, SignedMapping(debitIsNegative: false));
+        AssertWholeRefusal(content, Mapping(debit: 2, currency: 3));
+    }
+
+    [Theory]
+    [InlineData("Saldo")]
+    [InlineData("Balance")]
+    [InlineData("Abono")]
+    [InlineData("Credit")]
+    [InlineData("Saldo/Abono")]
+    [InlineData("Balance/Credit")]
+    [InlineData("Saldo cargo/abono")]
+    [InlineData("Saldo debe/haber")]
+    [InlineData("Debit/Credit balance")]
+    [InlineData("Saldo disponible cargos/abonos")]
+    [InlineData("Abono de gastos")]
+    [InlineData("Abonos de cargos")]
+    [InlineData("Abono por gastos")]
+    [InlineData("Credit for charges")]
+    [InlineData("Deposit of expenses")]
+    public void A_balance_or_credit_only_header_is_still_refused(string columnHeader)
+    {
+        var content = SignedFile(columnHeader, "-45,13");
+
+        AssertWholeRefusal(content, SignedMapping());
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono")]
+    [InlineData("Abono Cargo")]
+    [InlineData("Debe-Haber")]
+    [InlineData("Debit/Credit")]
+    public void A_charge_and_credit_column_cannot_be_the_debit_or_the_credit_column(string columnHeader)
+    {
+        var content = SignedFile(columnHeader, "-45,13");
+
+        AssertWholeRefusal(content, Mapping(debit: 2, currency: 3));
+        AssertWholeRefusal(content, Mapping(debit: 2, currency: 3, debitIsNegative: false));
+        AssertWholeRefusal(content, Mapping(credit: 2, currency: 3));
+        AssertWholeRefusal(content, Mapping(amount: 2, credit: 2, currency: 3));
+        AssertWholeRefusal(content, Mapping(amount: 2, debit: 2, currency: 3));
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono", "-1.234,56", "1234.56")]
+    [InlineData("Debit/Credit", "-0.07", "0.07")]
+    public void A_negative_amount_of_a_charge_and_credit_column_is_saved_as_positive(
+        string columnHeader, string amount, string expected)
+    {
+        var total = decimal.Parse(expected, CultureInfo.InvariantCulture);
+
+        var proposed = Ok(ProposeRow(SignedFile(columnHeader, amount), SignedMapping()));
+        Ok(Request(proposed));
+        _f.Coordinator.Accept(Str(proposed, "proposalId"));
+
+        Assert.Equal(total, Assert.Single(_f.Expenses()).Amount);
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono", "45,13", "310,07")]
+    [InlineData("Debit/Credit", "45.13", "+310.07")]
+    [InlineData("Debe/Haber", "0,00", "45,13")]
+    [InlineData("Cargo/Abono", "-0,00", "45,13")]
+    [InlineData("Cargo/Abono", "", "45,13")]
+    [InlineData("Cargo/Abono", "texto ficticio", "45,13")]
+    public void A_file_without_any_negative_amount_is_refused_entirely_with_the_reason(
+        string columnHeader, string first, string second)
+    {
+        var content = SignedFile(columnHeader, first, second);
+
+        foreach (var debitIsNegative in new bool?[] { true, null })
+        {
+            var message = AssertWholeRefusal(content, SignedMapping(debitIsNegative), row: 1);
+            Assert.Contains("no negative amount", message);
+        }
+
+        AssertWholeRefusal(content, SignedMapping(debitIsNegative: false), row: 1);
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono", "-45,13")]
+    [InlineData("Debit/Credit", "-45.13")]
+    public void The_client_cannot_invert_the_sign_of_a_charge_and_credit_column(string columnHeader, string negative)
+    {
+        var content = SignedFile(columnHeader, negative, "310,07");
+
+        AssertWholeRefusal(content, SignedMapping(debitIsNegative: false));
+        AssertWholeRefusal(content, SignedMapping(debitIsNegative: false), row: 1);
+    }
+
+    [Theory]
+    [InlineData("(45,13)")]
+    [InlineData("45,13-")]
+    [InlineData("-45,13 €")]
+    public void Every_way_of_writing_a_negative_amount_counts_and_is_proposed(string negative)
+    {
+        var content = SignedFile("Cargo/Abono", negative, "310,07");
+
+        // Not selected, it still tells the sign of the file: the positive row is refused on its own as income.
+        AssertRefusedAsIncome(content, SignedMapping(), row: 1);
+        Assert.Equal(45.13m, Ok(ProposeRow(content, SignedMapping())).GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono")]
+    [InlineData("Debit/Credit")]
+    public void A_saved_mapping_can_use_a_charge_and_credit_column_as_the_signed_amount(string columnHeader)
+    {
+        SaveProfile(new[] { "Fecha", "Concepto", columnHeader, "Divisa" }, new BankColumnMapping
+        {
+            OperationDateColumnIndex = 0, ConceptColumnIndex = 1, AmountColumnIndex = 2, CurrencyColumnIndex = 3
+        });
+        var content = SignedFile(columnHeader, "-45,13", "310,07");
+        Assert.NotEqual(JsonValueKind.Null, Json(Preview(content)).GetProperty("matchedSavedMappingId").ValueKind);
+
+        Assert.Equal(45.13m, Ok(ProposeRow(content, mapping: null)).GetProperty("total").GetDecimal());
+        AssertRefusedAsIncome(content, mapping: null, row: 1);
+        Assert.Contains("no negative amount", AssertWholeRefusal(SignedFile(columnHeader, "45,13"), mapping: null));
+    }
+
+    [Theory]
+    [InlineData(2, null, null, false)] // inverted sign
+    [InlineData(null, 2, null, true)] // as the charge column
+    [InlineData(null, null, 2, true)] // as the credit column
+    public void A_saved_mapping_cannot_use_a_charge_and_credit_column_in_another_way(
+        int? amount, int? debit, int? credit, bool debitIsNegative)
+    {
+        SaveProfile(new[] { "Fecha", "Concepto", "Cargo/Abono", "Divisa" }, new BankColumnMapping
+        {
+            OperationDateColumnIndex = 0, ConceptColumnIndex = 1, AmountColumnIndex = amount, DebitColumnIndex = debit,
+            CreditColumnIndex = credit, CurrencyColumnIndex = 3, DebitIsNegative = debitIsNegative
+        });
+        var content = SignedFile("Cargo/Abono", "-45,13");
+        Assert.NotEqual(JsonValueKind.Null, Json(Preview(content)).GetProperty("matchedSavedMappingId").ValueKind);
+
+        AssertWholeRefusal(content, mapping: null);
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono", "-45,13")]
+    [InlineData("Debit/Credit", "-45.13")]
+    [InlineData("Cargo/Abono", "45,13")]
+    public void Without_a_mapping_nothing_is_proposed_from_a_charge_and_credit_column(string columnHeader, string amount)
+    {
+        var content = SignedFile(columnHeader, amount);
+        var before = DbHash();
+
+        Error(ProposeRow(content, mapping: null), "invalid_rows");
+
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [InlineData("Cargo/Abono")]
+    [InlineData("Debit/Credit")]
+    public void The_preview_of_a_charge_and_credit_column_does_not_change(string columnHeader)
+    {
+        var content = SignedFile(columnHeader, "-45,13", "310,07");
+
+        var preview = _f.Preview("a.csv", content);
+
+        Assert.Equal(BankColumnRole.Unknown, preview.DetectedColumns[2].SuggestedRole);
+        Assert.Null(preview.AppliedMapping!.AmountColumnIndex);
+        Assert.Null(preview.AppliedMapping.DebitColumnIndex);
+        Assert.Null(preview.AppliedMapping.CreditColumnIndex);
+        Assert.All(preview.Rows, r =>
+        {
+            Assert.Null(r.SignedAmount);
+            Assert.Equal(BankMovementClassification.Ambiguous, r.Classification);
+        });
+
+        // With a sent mapping the preview keeps the written signs, also in a file without negative amounts.
+        Assert.Equal(new[] { 45.13m, 310.07m }, Json(Preview(SignedFile(columnHeader, "45,13", "310,07"),
+                mapping: SignedMapping())).GetProperty("rows").EnumerateArray()
+            .Select(r => r.GetProperty("signedAmount").GetDecimal()));
+    }
+
+    [Theory]
+    [InlineData("Tarjeta de débito/crédito")]
+    [InlineData("Tarjeta de crédito/débito")]
+    [InlineData("Tarjeta débito y crédito")]
+    [InlineData("Importe tarjeta de débito/crédito")]
+    [InlineData("Credit/debit card")]
+    [InlineData("Debit/credit card")]
+    [InlineData("Debit and credit cards")]
+    public void A_card_header_is_not_a_charge_and_credit_column(string columnHeader)
+    {
+        // Without negative amounts the proposal is not refused as a whole: the row is judged by its own sign.
+        AssertRefusedAsIncome(SignedFile(columnHeader, "45,13"), SignedMapping(), row: 0);
+
+        var proposed = Ok(ProposeRow(SignedFile(columnHeader, "-45,13"), SignedMapping()));
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
     }
 
     [Fact]
