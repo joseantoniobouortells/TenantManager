@@ -111,7 +111,20 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
     public string SearchQuery
@@ -237,6 +250,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     public void LoadInvoices(int propertyId)
     {
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -420,7 +434,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private void StartNewInvoice()
     {
         _editingInvoice = null;
-        _formPropertyId = _currentPropertyId;
+        SetFormProperty(_currentPropertyId);
         EditConcept = string.Empty;
         EditCategory = AvailableCategories.FirstOrDefault();
         IsManagingCategory = false;
@@ -440,7 +454,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         if (SelectedInvoice == null) return;
 
         _editingInvoice = SelectedInvoice;
-        _formPropertyId = _editingInvoice.PropertyId;
+        SetFormProperty(_editingInvoice.PropertyId);
         EditConcept = _editingInvoice.Concept;
         EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == _editingInvoice.CategoryId);
         IsManagingCategory = false;

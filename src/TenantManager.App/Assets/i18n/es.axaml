@@ -217,6 +217,7 @@
     <system:String x:Key="NewPaymentButton">+ Nuevo Pago</system:String>
     <system:String x:Key="EditPaymentTitle">Editar Pago</system:String>
     <system:String x:Key="SavePaymentButton">Guardar Pago</system:String>
+    <system:String x:Key="FormFromAnotherPropertyNotice">Este formulario se abrió en otra vivienda. Vuelve a ella para guardar.</system:String>
     <system:String x:Key="YearLabel">Año</system:String>
     <system:String x:Key="MonthLabel">Mes</system:String>
     <system:String x:Key="PaidDateLabel">Fecha de Pago (opcional)</system:String>

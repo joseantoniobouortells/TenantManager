@@ -108,6 +108,12 @@
                     <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
                     <TextBox Text="{Binding ExpenseList.EditNotes}" AcceptsReturn="True" Height="60" />
                 </StackPanel>
+                <TextBlock Text="{DynamicResource FormFromAnotherPropertyNotice}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding ExpenseList.IsFormFromAnotherProperty}" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                     <Button Content="{DynamicResource CancelButton}" Command="{Binding ExpenseList.CancelEditCommand}" Classes="Action" />
                     <Button Content="{DynamicResource DeleteInvoiceButton}" Command="{Binding ExpenseList.DeleteInvoiceCommand}" Classes="Action" Foreground="{DynamicResource DangerBrush}" />

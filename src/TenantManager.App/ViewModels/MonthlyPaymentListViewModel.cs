@@ -63,6 +63,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private bool _hasExportError;
 
     private int _currentPropertyId;
+    // The form belongs to the property where it was opened: its tenants, charges and balances come from here.
+    private int _formPropertyId;
 
     private static readonly int CurrentYear = DateTime.Today.Year;
 
@@ -142,8 +144,20 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _isEditing, value))
+            {
                 OnPropertyChanged(nameof(IsEditingExisting));
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+            }
         }
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
     public bool IsRegisteringPending
@@ -310,7 +324,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 EditSelectedTenant.Id,
                 excludePaymentId: _editingPayment?.Id,
                 beforeYear: beforeYear,
-                beforeMonth: beforeMonth)
+                beforeMonth: beforeMonth,
+                propertyId: _formPropertyId)
             : 0m;
     }
 
@@ -449,6 +464,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     public void LoadPayments(int propertyId)
     {
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -690,17 +706,20 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Register pending payment ────────────────────────────────────────────
 
+    /// <param name="propertyId">Property of the balance; by default, the loaded one.</param>
     public decimal GetTenantBalance(
         int tenantId,
         int? excludePaymentId = null,
         int? beforeYear = null,
-        int? beforeMonth = null)
+        int? beforeMonth = null,
+        int? propertyId = null)
     {
+        int balancePropertyId = propertyId ?? _currentPropertyId;
         var payments = _db.MonthlyPayments
-            .Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId)
+            .Where(p => p.TenantId == tenantId && p.PropertyId == balancePropertyId)
             .ToList();
         return TenantBalanceCalculator.CalculateBalance(
-            payments, tenantId, _currentPropertyId, excludePaymentId, beforeYear, beforeMonth);
+            payments, tenantId, balancePropertyId, excludePaymentId, beforeYear, beforeMonth);
     }
 
     private void StartRegisterPending(ComputedPendingPayment? pending)
@@ -712,6 +731,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = pending;
             _editingPayment = null;
+            SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
             ExpenseProposalInfoText = string.Empty;
@@ -759,6 +779,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = null;
             _editingPayment = null;
+            SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
             ExpenseProposalInfoText = string.Empty;
@@ -801,6 +822,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         try
         {
             _editingPayment = SelectedItem.Payment;
+            SetFormProperty(_editingPayment.PropertyId);
             _pendingBeingRegistered = null;
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
@@ -856,7 +878,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private void ApplyNewPaymentProposal()
     {
         ExpenseProposalInfoText = string.Empty;
-        if (EditSelectedTenant == null || _currentPropertyId == 0)
+        if (EditSelectedTenant == null || _formPropertyId == 0)
         {
             ApplyPartialCoverageReviewState(false, null, 0, 0);
             if (!_isPaidAmountManuallyEdited)
@@ -924,7 +946,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void ProposeExpenses()
     {
-        if (EditSelectedTenant == null || _currentPropertyId == 0) return;
+        if (EditSelectedTenant == null || _formPropertyId == 0) return;
 
         int year = (int)EditYear;
         int month = (int)EditMonth;
@@ -976,6 +998,9 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void SavePayment()
     {
+        // With another property loaded the form stays open, unsaved. The view shows IsFormFromAnotherProperty.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (EditSelectedTenant == null) return;
         if (RequiresExpenseReview && !IsExpenseReviewConfirmed) return;
 
@@ -987,7 +1012,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             // New record (registering a pending payment)
             addedPayment = new MonthlyPayment
             {
-                PropertyId = _currentPropertyId,
+                PropertyId = _formPropertyId,
                 TenantId = EditSelectedTenant.Id,
                 Year = (int)EditYear,
                 Month = (int)EditMonth,
@@ -1235,7 +1260,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         var monthStart = new DateOnly(targetYear, targetMonth, 1);
         var monthEnd = new DateOnly(targetYear, targetMonth, DateTime.DaysInMonth(targetYear, targetMonth));
 
-        var propertyContracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == _currentPropertyId).ToList();
+        var propertyContracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == _formPropertyId).ToList();
         var contractIds = propertyContracts.Select(c => c.Id).ToList();
         var propertyExtensions = _db.RentalContractExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
 
@@ -1252,7 +1277,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             .ToHashSet();
 
         foreach (var tenant in _db.Tenants
-            .Where(t => t.PropertyId == _currentPropertyId)
+            .Where(t => t.PropertyId == _formPropertyId)
             .ToList()
             .Where(t => activeTenantIds.Contains(t.Id) || t.Id == includeTenantId)
             .OrderBy(t => t.FullName))
@@ -1265,14 +1290,14 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
         var contracts = _db.RentalContracts
             .Include(c => c.ExpenseOverrides)
-            .Where(c => c.TenantId == tenantId && c.PropertyId == _currentPropertyId)
+            .Where(c => c.TenantId == tenantId && c.PropertyId == _formPropertyId)
             .ToList();
         var contractIds = contracts.Select(c => c.Id).ToList();
         var extensions = _db.RentalContractExtensions
             .Where(e => contractIds.Contains(e.RentalContractId))
             .ToList();
         var propertyInvoices = _db.ExpenseInvoices
-            .Where(i => i.PropertyId == _currentPropertyId)
+            .Where(i => i.PropertyId == _formPropertyId)
             .ToList();
         var allCategories = _db.ExpenseCategories.ToList();
 

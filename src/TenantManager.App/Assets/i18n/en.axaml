@@ -217,6 +217,7 @@
     <system:String x:Key="NewPaymentButton">+ New Payment</system:String>
     <system:String x:Key="EditPaymentTitle">Edit Payment</system:String>
     <system:String x:Key="SavePaymentButton">Save Payment</system:String>
+    <system:String x:Key="FormFromAnotherPropertyNotice">This form was opened in another property. Go back to it to save.</system:String>
     <system:String x:Key="YearLabel">Year</system:String>
     <system:String x:Key="MonthLabel">Month</system:String>
     <system:String x:Key="PaidDateLabel">Paid Date (optional)</system:String>

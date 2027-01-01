@@ -44,6 +44,7 @@ Especificaciones: `contracts-view-simplification`, `upcoming-contract-endings`, 
 - **Saldo** (`TenantBalanceCalculator`): solo meses anteriores por devengo, no por fecha de cobro, del mismo inquilino y vivienda. Al editar un pago se excluye el propio pago.
 - **Crédito:** el importe sugerido nunca es negativo. Con 400 € a favor y una cuota de 320 €, se sugieren 0 € y quedan 80 €.
 - **Formulario de Pagos:** abrir un pago guardado o cambiar su estado no modifica importe ni fecha de cobro. Por eso `EditPayment` asigna los campos bajo `_isLoadingForm`. En pagos nuevos se respeta lo que escribió el usuario. Cambiar de pestaña recarga los pagos con el formulario abierto: `LoadPayments` lo enlaza con el registro recargado para que se guarde.
+- **Vivienda del formulario:** el formulario de Pagos pertenece a la vivienda en la que se abrió (`_formPropertyId`). Inquilinos, cuota propuesta y saldo salen siempre de ella; las listas, los pendientes y la explicación, de la vivienda cargada. Con otra cargada, «Guardar» no escribe, el formulario sigue abierto y se muestra un aviso (`IsFormFromAnotherProperty`); al volver a la original se guarda con normalidad.
 - **Explicación** (`ChargeExplanationService`): determinista y de solo lectura. Un pago guardado muestra sus importes; no conserva el desglose por factura, así que el recálculo es orientativo y solo se añade si se pide. `Notices` y `NoticesEn` llevan los mismos avisos en el mismo orden.
 
 Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-integrity`, `expense-overrides`, `charge-explanation`, `variable-expense-percentage`.
@@ -52,7 +53,7 @@ Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-in
 
 - El concepto es texto libre; la categoría es una entidad. `IsChargeableToTenant` decide si se repercute.
 - Para mostrar gastos recién registrados, usa `AddNewInvoices`, que conserva la selección y los filtros. `LoadInvoices`, que se ejecuta en cada cambio de pestaña o de vivienda, restablece la selección y los filtros de categoría y año, no la búsqueda ni el orden, y vacía el seguimiento de EF Core. Respeta el formulario abierto: enlaza el gasto en edición con el registro recargado y restaura la categoría elegida. Si el gasto ya no existe, guardar no crea otro.
-- El formulario pertenece a la vivienda en la que se abrió. Con otra vivienda cargada, «Guardar» no escribe, no avisa y deja el formulario abierto; al volver a la original se guarda con normalidad.
+- El formulario pertenece a la vivienda en la que se abrió. Con otra vivienda cargada, «Guardar» no escribe, el formulario sigue abierto y se muestra el mismo aviso que en Pagos; al volver a la original se guarda con normalidad.
 
 ## Panel, listas y exportación
 
