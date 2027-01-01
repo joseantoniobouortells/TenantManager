@@ -32,7 +32,7 @@ Especificaciones: `contracts-view-simplification`, `upcoming-contract-endings`, 
 
 ## Cuotas, pagos y saldos
 
-- **Las cuotas pendientes no se guardan.** Se calculan cruzando contratos y pagos. En la base solo hay pagos `Paid` y `Partial`. Un valor nuevo de `PaymentStatus` necesita indicador, texto en la lista y en el selector del formulario, y clave `Payment<Estado>StatusText` en ambos idiomas: la búsqueda y el orden la componen con el nombre del valor.
+- **Las cuotas pendientes no se guardan.** Se calculan cruzando contratos y pagos. La aplicación solo guarda pagos `Paid` y `Partial`, pero la base puede conservar los valores 3 (atrasado) y 4 (exento) de versiones antiguas. Los 0 (pendiente) los borra la migración `RemovePendingPayments`. Un valor nuevo de `PaymentStatus` necesita indicador, texto en la lista y en el selector del formulario, y clave `Payment<Estado>StatusText` en ambos idiomas: la búsqueda y el orden la componen con el nombre del valor.
 - **Un solo cálculo:** `ExpectedChargeCalculator` sirve a Pagos, Panel, explicación y asistente. No dupliques la regla en un ViewModel.
 - **Facturas:** una cuota variable del mes M usa las facturas repercutibles registradas en M, no las del mes anterior.
 - **Cobertura** (`ContractCoverageEvaluator`): sin contrato en M no hay cuota. La cobertura de M-1 decide los gastos:
@@ -45,6 +45,7 @@ Especificaciones: `contracts-view-simplification`, `upcoming-contract-endings`, 
 - **Crédito:** el importe sugerido nunca es negativo. Con 400 € a favor y una cuota de 320 €, se sugieren 0 € y quedan 80 €.
 - **Formulario de Pagos:** abrir un pago guardado o cambiar su estado no modifica importe ni fecha de cobro. Por eso `EditPayment` asigna los campos bajo `_isLoadingForm`. En pagos nuevos se respeta lo que escribió el usuario. Cambiar de pestaña recarga los pagos con el formulario abierto: `LoadPayments` lo enlaza con el registro recargado para que se guarde.
 - **Vivienda del formulario:** el formulario de Pagos pertenece a la vivienda en la que se abrió (`_formPropertyId`). Inquilinos, cuota propuesta y saldo salen siempre de ella; las listas, los pendientes y la explicación, de la vivienda cargada. Con otra cargada, «Guardar» no escribe, el formulario sigue abierto y se muestra un aviso (`IsFormFromAnotherProperty`); al volver a la original se guarda con normalidad.
+- **Pago que cambia con el formulario abierto:** al abrirlo se recuerda lo que había en la base y «Guardar» lo compara otra vez dentro de su transacción. Si ha cambiado, por ejemplo al aceptar un cobro, no escribe y se muestra un aviso (`IsEditedPaymentChanged`): guardar borraría lo registrado. Para mostrar cobros recién registrados usa `RefreshPayments`, que conserva la selección; `LoadPayments` la pierde. También cierra la confirmación de borrado.
 - **Explicación** (`ChargeExplanationService`): determinista y de solo lectura. Un pago guardado muestra sus importes; no conserva el desglose por factura, así que el recálculo es orientativo y solo se añade si se pide. `Notices` y `NoticesEn` llevan los mismos avisos en el mismo orden.
 
 Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-integrity`, `expense-overrides`, `charge-explanation`, `variable-expense-percentage`.
@@ -132,12 +133,14 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 
 ## Registro de cobros por MCP
 
-- **Aún no está conectado:** solo existe el núcleo (`Core/Services/PaymentRegistration`), sin herramientas MCP, ajustes ni ventana. Sigue el esquema de los gastos, con permiso (`PaymentRegistrationOptions`) y archivo de auditoría propios. Un cliente MCP solo debe recibir `Proposals`.
+- **Sin herramientas MCP:** la aplicación ya tiene el permiso, la ventana de confirmación y la actualización de Pagos y Panel, pero el servidor no recibe nada de cobros y nadie puede proponerlos. Cuando se añadan, un cliente MCP solo debe recibir `Proposals`, y los textos de Ajustes dejarán de decir que no están disponibles.
+- **Esquema de los gastos**, también en la ventana y el cierre, con permiso (`PaymentRegistrationOptions`) y archivo de auditoría propios. La caducidad es común: el ajuste `McpExpenseExpiryMinutes` se aplica a los dos.
+- **Una sola confirmación pendiente entre gastos y cobros:** los dos coordinadores comparten un `ConfirmationSlot`. Una propuesta caducada no lo ocupa, aunque su almacén aún no la haya marcado; una que se está guardando, sí. Los almacenes lo llaman dentro de su bloqueo y él nunca los llama.
 - **Pendiente del mes:** esperado menos crédito de meses anteriores menos cobrado antes, nunca negativo. La deuda de otros meses no lo aumenta: pagarla aquí es un exceso y exige `AllowExcess`. Si el cobro cubre lo pendiente, el mes queda `Paid`; si no, `Partial`.
-- **Registro existente:** uno parcial conserva sus importes esperados, aunque lo cobrado sea 0. Uno pendiente o atrasado de versiones antiguas los recalcula. `PaymentStatus` ya no nombra esos valores ni el de exento (0, 3 y 4), pero pueden seguir en la base. Siempre hace falta un contrato que cubra el mes.
+- **Registro existente:** uno parcial conserva sus importes esperados, aunque lo cobrado sea 0. Uno pendiente o atrasado de versiones antiguas los recalcula. `PaymentStatus` ya no nombra esos valores ni el de exento (0, 3 y 4). El 3 y el 4 pueden seguir en la base; el 0 se admite por prudencia, porque una migración los borra. Siempre hace falta un contrato que cubra el mes.
 - **Un pago por inquilino y mes en todas las viviendas:** lo impone el índice único. Por eso se rechaza si el de ese mes está en otra vivienda.
 - **Cobertura parcial de M-1:** se rechaza y se remite a la aplicación, salvo que el registro conserve sus importes.
-- **Al aceptar** se repite la misma evaluación (`PaymentProposalBuilder.Evaluate`) dentro de la transacción y se compara entera con lo mostrado. Un cambio en los contratos que cubren el mes es conflicto aunque la cuota no varíe. Lo que se añada a `PaymentProposalDetails` entra solo en la huella y en la comparación.
+- **Al aceptar** se repite la misma evaluación (`PaymentProposalBuilder.Evaluate`) dentro de la transacción y se compara entera con lo mostrado. Un cambio en las fechas, los importes, la unidad, los porcentajes o las prórrogas de los contratos que cubren el mes es conflicto aunque la cuota no varíe; en la fianza o el día de pago, no. Lo que se añada a `PaymentProposalDetails` entra solo en la huella y en la comparación.
 - **Commit con error:** si el registro no está ni como antes ni como debía quedar, el resultado es `uncertain`.
 
 ## Ajustes y pruebas

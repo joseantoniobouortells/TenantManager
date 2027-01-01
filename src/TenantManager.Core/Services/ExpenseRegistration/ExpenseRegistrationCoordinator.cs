@@ -27,13 +27,15 @@ public sealed class ExpenseRegistrationCoordinator : IExpenseConfirmationCoordin
     /// <param name="isWriteEnabled">Current permission. Called from any thread, also while saving, so it must not wait for the UI thread.</param>
     /// <param name="getExpiryMinutes">Current expiry setting, limited to 1-60. Only affects new proposals.</param>
     /// <param name="mappingsFilePath">Bank column mappings; by default, the same file as the preview.</param>
+    /// <param name="confirmationSlot">Shared with other coordinators to allow only one pending confirmation among all of them.</param>
     public ExpenseRegistrationCoordinator(
         Func<AppDbContext> dbFactory,
         ExpenseAuditLog audit,
         Func<bool> isWriteEnabled,
         Func<int> getExpiryMinutes,
         Func<DateTimeOffset>? clock = null,
-        string? mappingsFilePath = null)
+        string? mappingsFilePath = null,
+        ConfirmationSlot? confirmationSlot = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(audit);
@@ -43,7 +45,7 @@ public sealed class ExpenseRegistrationCoordinator : IExpenseConfirmationCoordin
         clock ??= () => DateTimeOffset.UtcNow;
         _isWriteEnabled = isWriteEnabled;
         _getExpiryMinutes = getExpiryMinutes;
-        _store = new ExpenseProposalStore(clock);
+        _store = new ExpenseProposalStore(clock, confirmationSlot);
         _builder = new ExpenseProposalBuilder(dbFactory, mappingsFilePath);
         _commit = new ExpenseCommitService(dbFactory, audit, isWriteEnabled, clock);
         Proposals = new ProposalCoordinator(this);

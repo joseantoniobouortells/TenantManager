@@ -145,6 +145,12 @@
                                FontWeight="SemiBold"
                                TextWrapping="Wrap"
                                IsVisible="{Binding PaymentList.IsFormFromAnotherProperty}" />
+                    <TextBlock Text="{DynamicResource EditedPaymentChangedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding PaymentList.IsEditedPaymentChanged}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelEditCommand}" Classes="Action" />
                         <Button Content="{DynamicResource SavePaymentButton}" Command="{Binding PaymentList.SavePaymentCommand}" IsEnabled="{Binding PaymentList.CanSavePayment}" Classes="Primary" />

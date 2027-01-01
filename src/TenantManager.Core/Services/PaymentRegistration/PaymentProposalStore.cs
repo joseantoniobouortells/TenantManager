@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using TenantManager.Core.Services.ExpenseRegistration;
 
 namespace TenantManager.Core.Services.PaymentRegistration;
 
@@ -40,10 +41,12 @@ internal sealed class PaymentProposalStore
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Queue<string> _finalIds = new();
     private readonly Func<DateTimeOffset> _clock;
+    private readonly ConfirmationSlot? _slot;
 
-    public PaymentProposalStore(Func<DateTimeOffset> clock)
+    public PaymentProposalStore(Func<DateTimeOffset> clock, ConfirmationSlot? slot = null)
     {
         _clock = clock;
+        _slot = slot;
     }
 
     public PaymentProposalStatus Add(PaymentProposalDetails details, TimeSpan lifetime)
@@ -67,7 +70,8 @@ internal sealed class PaymentProposalStore
     {
         lock (_sync)
         {
-            ExpireDue(_clock());
+            var now = _clock();
+            ExpireDue(now);
             if (!TryFind(proposalId, out var entry))
                 return (NotFound(), false);
             if (!string.Equals(entry.Proposal.Digest, digest, StringComparison.Ordinal))
@@ -79,11 +83,12 @@ internal sealed class PaymentProposalStore
                 return (ExpiredResult(entry), false);
             if (entry.State != PaymentProposalState.Proposed)
                 return (PaymentRegistrationResult.Success(entry.ToStatus()), false);
-            if (_entries.Values.Any(e => e.State == PaymentProposalState.AwaitingConfirmation))
+            if (_entries.Values.Any(e => e.State == PaymentProposalState.AwaitingConfirmation) ||
+                _slot?.TryAcquire(entry.Proposal.Id, entry.Proposal.ExpiresAt, now) == false)
             {
                 return (PaymentRegistrationResult.Failure(
                     PaymentRegistrationErrorCodes.ConfirmationInProgress,
-                    "Another payment is awaiting confirmation in the application.",
+                    "Another proposal is awaiting confirmation in the application.",
                     entry.ToStatus()), false);
             }
 
@@ -132,6 +137,12 @@ internal sealed class PaymentProposalStore
             }
             if (entry.State != PaymentProposalState.AwaitingConfirmation || entry.IsSaving)
                 return (null, PaymentRegistrationResult.Success(entry.ToStatus()));
+            if (_slot?.TryBeginSave(entry.Proposal.Id) == false)
+            {
+                // It expired after the check above and another proposal is already awaiting confirmation.
+                SetFinal(entry, PaymentCommitOutcome.Expired);
+                return (null, ExpiredResult(entry));
+            }
 
             entry.IsSaving = true;
             return (entry.Proposal, PaymentRegistrationResult.Success(entry.ToStatus()));
@@ -173,7 +184,10 @@ internal sealed class PaymentProposalStore
         lock (_sync)
         {
             foreach (var id in _entries.Values.Where(e => !e.IsSaving).Select(e => e.Proposal.Id).ToList())
+            {
                 _entries.Remove(id);
+                _slot?.Release(id);
+            }
             _finalIds.Clear();
         }
     }
@@ -193,6 +207,7 @@ internal sealed class PaymentProposalStore
         entry.State = outcome.State;
         entry.Outcome = outcome;
         entry.IsSaving = false;
+        _slot?.Release(entry.Proposal.Id);
 
         _finalIds.Enqueue(entry.Proposal.Id);
         while (_finalIds.Count > MaxFinalProposals)

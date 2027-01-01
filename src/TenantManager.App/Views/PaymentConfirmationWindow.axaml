@@ -1,0 +1,137 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:views="using:TenantManager.App.Views"
+        mc:Ignorable="d" d:DesignWidth="620" d:DesignHeight="700"
+        x:Class="TenantManager.App.Views.PaymentConfirmationWindow"
+        x:CompileBindings="False"
+        Title="{DynamicResource PaymentConfirmTitle}"
+        Icon="avares://TenantManager.App/Assets/app-icon.ico"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Width="620" Height="700" MinWidth="520" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Window.Styles>
+        <Style Selector="TextBlock.Label">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Margin" Value="0 0 16 8" />
+        </Style>
+        <Style Selector="TextBlock.Value">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0 0 0 8" />
+        </Style>
+        <Style Selector="TextBlock.Amount">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Margin" Value="24 0 0 8" />
+        </Style>
+        <Style Selector="TextBlock.Result">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="TextBlock.Result.Registered">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <!-- Only the details scroll: the new amount, the excess and the buttons are always visible. -->
+    <Grid RowDefinitions="Auto,*,Auto" Margin="24">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0 0 0 16">
+            <TextBlock Classes="H2" Text="{DynamicResource PaymentConfirmTitle}" Margin="0" TextWrapping="Wrap" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="16 0 0 0" VerticalAlignment="Center" IsVisible="{Binding IsCountingDown}">
+                <TextBlock Text="{DynamicResource ExpenseConfirmTimeLeft}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBlock Text="{Binding TimeLeftText}" FontWeight="SemiBold" />
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12" Margin="0 0 16 0">
+                <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource TableBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16 12 16 4">
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                        <TextBlock Classes="Label" Text="{DynamicResource ExpenseConfirmProperty}" />
+                        <TextBlock Grid.Column="1" Classes="Value" Text="{Binding PropertyName}" />
+                        <TextBlock Grid.Row="1" Classes="Label" Text="{DynamicResource PaymentConfirmTenant}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="Value" Text="{Binding TenantName}" />
+                        <TextBlock Grid.Row="2" Classes="Label" Text="{DynamicResource PaymentConfirmMonth}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="Value" Text="{Binding PeriodText}" />
+                        <TextBlock Grid.Row="3" Classes="Label" Text="{DynamicResource PaymentConfirmDate}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="Value" Text="{Binding PaidDateText}" />
+                        <TextBlock Grid.Row="4" Classes="Label" Text="{DynamicResource PaymentConfirmDateBefore}" IsVisible="{Binding PaidDateBeforeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Classes="Value" Text="{Binding PaidDateBeforeText}" IsVisible="{Binding PaidDateBeforeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </Grid>
+                </Border>
+
+                <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource TableBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16 12 16 4">
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto">
+                        <TextBlock Classes="Label" Text="{DynamicResource PaymentConfirmExpectedRent}" />
+                        <TextBlock Grid.Column="1" Classes="Amount" Text="{Binding ExpectedRentText}" />
+                        <TextBlock Grid.Row="1" Classes="Label" Text="{DynamicResource PaymentConfirmExpectedExpense}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="Amount" Text="{Binding ExpectedExpenseText}" />
+                        <TextBlock Grid.Row="2" Classes="Label" Text="{DynamicResource PaymentConfirmExpected}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="Amount" Text="{Binding ExpectedText}" />
+                        <TextBlock Grid.Row="3" Classes="Label" Text="{DynamicResource PaymentConfirmCredit}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="Amount" Text="{Binding CreditAppliedText}" />
+                    </Grid>
+                </Border>
+
+                <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource TableBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16 12 16 4">
+                    <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto,Auto,Auto">
+                        <TextBlock Grid.Column="1" Classes="Amount" Text="{DynamicResource PaymentConfirmBefore}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Column="2" Classes="Amount" Text="{DynamicResource PaymentConfirmAfter}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="1" Classes="Label" Text="{DynamicResource PaymentConfirmPaid}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="Amount" Text="{Binding PaidBeforeText}" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="Amount" Text="{Binding PaidAfterText}" />
+                        <TextBlock Grid.Row="2" Classes="Label" Text="{DynamicResource PaymentConfirmPending}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Classes="Amount" Text="{Binding PendingBeforeText}" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Classes="Amount" Text="{Binding PendingAfterText}" />
+                        <TextBlock Grid.Row="3" Classes="Label" Text="{DynamicResource PaymentConfirmStatus}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Classes="Amount" views:LocalizedText.Key="{Binding StatusBeforeTextKey}" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Classes="Amount" views:LocalizedText.Key="{Binding StatusAfterTextKey}" />
+                    </Grid>
+                </Border>
+
+                <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource TableBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16 12"
+                        IsVisible="{Binding NotesText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{DynamicResource PaymentConfirmNotes}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding NotesText}" TextWrapping="Wrap" ClipToBounds="True" />
+                        <TextBlock Text="{DynamicResource PaymentConfirmNoteAdded}" IsVisible="{Binding IsNoteAdded}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Spacing="12" Margin="0 16 0 0">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{DynamicResource PaymentConfirmAmount}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding AmountText}" FontSize="18" FontWeight="Bold" Margin="8 0 0 0" VerticalAlignment="Center" />
+            </Grid>
+
+            <Border IsVisible="{Binding HasExcess}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+                <StackPanel Spacing="4">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{DynamicResource PaymentConfirmExcess}" Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Grid.Column="1" Text="{Binding ExcessText}" Foreground="{DynamicResource DangerBrush}" FontWeight="Bold" Margin="16 0 0 0" />
+                    </Grid>
+                    <TextBlock Text="{DynamicResource PaymentConfirmExcessDetail}" FontSize="12" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="{DynamicResource ExpenseConfirmSaving}" IsVisible="{Binding IsSaving}" FontWeight="SemiBold" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasResult}">
+                <TextBlock Classes="Result" Classes.Registered="{Binding IsRegistered}" views:LocalizedText.Key="{Binding ResultTextKey}" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" />
+                <TextBlock views:LocalizedText.Key="{Binding ResultDetailTextKey}" IsVisible="{Binding ResultDetailTextKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource ExpenseConfirmAuditWarning}" IsVisible="{Binding HasAuditWarning}" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+                <Button x:Name="CancelButton" Command="{Binding CloseCommand}" IsCancel="True" Classes="Action" Padding="16 8">
+                    <TextBlock views:LocalizedText.Key="{Binding CloseTextKey}" />
+                </Button>
+                <!-- It never takes the keyboard focus, so neither Enter nor the space bar can accept: only a click can. -->
+                <Button x:Name="AcceptButton" Content="{DynamicResource ExpenseConfirmAccept}" Command="{Binding AcceptCommand}" Focusable="False" IsDefault="False" Classes="Primary" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

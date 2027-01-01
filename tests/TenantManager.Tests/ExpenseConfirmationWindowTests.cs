@@ -74,11 +74,15 @@ public class ExpenseConfirmationWindowTests
             .Where(s => Regex.IsMatch(s.Value, @"\.Accept\(|AcceptAsync\(|AcceptCommand"))
             .Select(s => s.Key);
 
-        Assert.Equal(new[] { "ExpenseConfirmationViewModel.cs" }, callers);
-        var viewModel = sources["ExpenseConfirmationViewModel.cs"];
-        Assert.Single(Regex.Matches(viewModel, @"_coordinator\.Accept\("));
-        // Its declaration and the command.
-        Assert.Equal(2, Regex.Matches(viewModel, @"AcceptAsync\(").Count);
+        string[] viewModels = { "ExpenseConfirmationViewModel.cs", "PaymentConfirmationViewModel.cs" };
+        Assert.Equal(viewModels, callers.Order(StringComparer.Ordinal));
+        foreach (var name in viewModels)
+        {
+            var viewModel = sources[name];
+            Assert.Single(Regex.Matches(viewModel, @"_coordinator\.Accept\("));
+            // Its declaration and the command.
+            Assert.Equal(2, Regex.Matches(viewModel, @"AcceptAsync\(").Count);
+        }
     }
 
     // ---- Texts ----

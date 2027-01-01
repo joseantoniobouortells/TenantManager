@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
@@ -65,6 +66,9 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private int _currentPropertyId;
     // The form belongs to the property where it was opened: its tenants, charges and balances come from here.
     private int _formPropertyId;
+    // Stored content of the edited payment when the form was opened. Null in a new payment.
+    private MonthlyPayment? _editedPaymentAtOpening;
+    private bool _isEditedPaymentChanged;
 
     private static readonly int CurrentYear = DateTime.Today.Year;
 
@@ -159,6 +163,33 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         _formPropertyId = propertyId;
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
+
+    /// <summary>
+    /// True when the stored payment is no longer as it was when the form was opened, so saving the form would undo
+    /// that change and is refused.
+    /// </summary>
+    public bool IsEditedPaymentChanged
+    {
+        get => _isEditedPaymentChanged;
+        private set => SetProperty(ref _isEditedPaymentChanged, value);
+    }
+
+    /// <summary>Called each time that the form is opened or closed, when _editingPayment is already set.</summary>
+    private void RememberEditedPayment()
+    {
+        // The list may be out of date; the original values are what the list read.
+        _editedPaymentAtOpening = _editingPayment == null
+            ? null
+            : (MonthlyPayment)_db.Entry(_editingPayment).OriginalValues.ToObject();
+        IsEditedPaymentChanged = false;
+    }
+
+    private bool DiffersFromOpening(MonthlyPayment stored) =>
+        _editedPaymentAtOpening is { } opened &&
+        (stored.PropertyId, stored.TenantId, stored.Year, stored.Month, stored.ExpectedRentAmount,
+            stored.ExpectedExpenseAmount, stored.PaidAmount, stored.Status, stored.PaidDate, stored.Notes) !=
+        (opened.PropertyId, opened.TenantId, opened.Year, opened.Month, opened.ExpectedRentAmount,
+            opened.ExpectedExpenseAmount, opened.PaidAmount, opened.Status, opened.PaidDate, opened.Notes);
 
     public bool IsRegisteringPending
     {
@@ -486,13 +517,37 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         }
 
         // An open form must save over the reloaded record: the previous one is no longer tracked.
-        if (_editingPayment != null)
-            _editingPayment = _allPayments.FirstOrDefault(p => p.Payment.Id == _editingPayment.Id)?.Payment ?? _editingPayment;
+        if (_editingPayment != null &&
+            _allPayments.FirstOrDefault(p => p.Payment.Id == _editingPayment.Id)?.Payment is { } reloaded)
+        {
+            _editingPayment = reloaded;
+            IsEditedPaymentChanged = DiffersFromOpening(reloaded);
+        }
 
         // 2. Compute pending payments automatically from active contracts
         ComputePendingPayments(tenantLookup);
 
         ApplyFiltersAndSort();
+    }
+
+    /// <summary>
+    /// Shows payments saved by another AppDbContext. Unlike <see cref="LoadPayments"/>, it keeps the selection;
+    /// both keep the open form, the search and the order.
+    /// </summary>
+    public void RefreshPayments(int propertyId)
+    {
+        if (propertyId == 0 || propertyId != _currentPropertyId) return;
+
+        // The payment to delete may be the one that has changed: the user must ask again with the new data in view.
+        CancelDeletePayment();
+
+        var selectedId = _selectedItem?.Payment.Id;
+        LoadPayments(propertyId);
+        if (selectedId == null) return;
+
+        // The property setter would open the form again and discard its changes.
+        _selectedItem = Payments.FirstOrDefault(p => p.Payment.Id == selectedId);
+        OnPropertyChanged(nameof(SelectedItem));
     }
 
     /// <summary>
@@ -731,6 +786,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = pending;
             _editingPayment = null;
+            RememberEditedPayment();
             SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
@@ -779,6 +835,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = null;
             _editingPayment = null;
+            RememberEditedPayment();
             SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
@@ -822,6 +879,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         try
         {
             _editingPayment = SelectedItem.Payment;
+            RememberEditedPayment();
             SetFormProperty(_editingPayment.PropertyId);
             _pendingBeingRegistered = null;
             _isPaidAmountManuallyEdited = false;
@@ -1006,14 +1064,81 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
         SaveErrorMessage = string.Empty;
         MonthlyPayment? addedPayment = null;
+        bool isChanged;
 
+        try
+        {
+            // BEGIN IMMEDIATE: no accepted payment can be saved between the check and the form.
+            using var transaction = _db.Database.BeginTransaction();
+            isChanged = IsStoredPaymentChanged();
+            if (!isChanged)
+            {
+                addedPayment = ApplyForm();
+                // LoadPayments clears the tracked entities, so a failed commit leaves them as unsaved.
+                _db.SaveChanges(acceptAllChangesOnSuccess: false);
+                transaction.Commit();
+            }
+        }
+        catch (Exception ex) when (ex is DbUpdateException or SqliteException)
+        {
+            if (addedPayment != null)
+                _db.Entry(addedPayment).State = EntityState.Detached;
+            RestoreEditedPayment();
+
+            SaveErrorMessage = IsDuplicatePayment(ex)
+                ? "Ya existe un pago registrado para este inquilino en ese mes y año."
+                : _findText("PaymentSaveFailedNotice") ?? "No se ha podido guardar el pago. Inténtalo de nuevo.";
+            return;
+        }
+
+        if (isChanged)
+        {
+            // The form stays open, unsaved. The list shows the new data to open it again.
+            RefreshPayments(_currentPropertyId);
+            IsEditedPaymentChanged = true;
+            return;
+        }
+
+        _editedPaymentAtOpening = null;
+        LoadPayments(_currentPropertyId);
+        CancelEdit();
+    }
+
+    /// <summary>True for SQLITE_CONSTRAINT_UNIQUE: the tenant already has a payment in that month.</summary>
+    private static bool IsDuplicatePayment(Exception ex) =>
+        (ex as SqliteException ?? ex.InnerException as SqliteException)
+            is { SqliteErrorCode: 19, SqliteExtendedErrorCode: 2067 };
+
+    /// <summary>Undoes ApplyForm after a failed save, so that a later save of the context does not write the form.</summary>
+    private void RestoreEditedPayment()
+    {
+        if (_editingPayment == null) return;
+
+        var entry = _db.Entry(_editingPayment);
+        if (entry.State != EntityState.Modified) return;
+
+        entry.CurrentValues.SetValues(entry.OriginalValues);
+        entry.State = EntityState.Unchanged;
+    }
+
+    private bool IsStoredPaymentChanged()
+    {
+        if (_editingPayment == null) return false;
+
+        var stored = _db.MonthlyPayments.AsNoTracking().FirstOrDefault(p => p.Id == _editingPayment.Id);
+        return stored != null && DiffersFromOpening(stored);
+    }
+
+    /// <summary>Copies the form to the edited payment, or to a new one that it adds and returns.</summary>
+    private MonthlyPayment? ApplyForm()
+    {
         if (_editingPayment == null)
         {
             // New record (registering a pending payment)
-            addedPayment = new MonthlyPayment
+            var addedPayment = new MonthlyPayment
             {
                 PropertyId = _formPropertyId,
-                TenantId = EditSelectedTenant.Id,
+                TenantId = EditSelectedTenant!.Id,
                 Year = (int)EditYear,
                 Month = (int)EditMonth,
                 ExpectedRentAmount = EditExpectedRentAmount,
@@ -1024,36 +1149,20 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 Notes = EditNotes?.Trim()
             };
             _db.MonthlyPayments.Add(addedPayment);
-        }
-        else
-        {
-            // Update existing record
-            _editingPayment.TenantId = EditSelectedTenant.Id;
-            _editingPayment.Year = (int)EditYear;
-            _editingPayment.Month = (int)EditMonth;
-            _editingPayment.ExpectedRentAmount = EditExpectedRentAmount;
-            _editingPayment.ExpectedExpenseAmount = EditExpectedExpenseAmount;
-            _editingPayment.PaidAmount = EditPaidAmount;
-            _editingPayment.Status = EditStatus;
-            _editingPayment.PaidDate = EditPaidDate?.DateTime;
-            _editingPayment.Notes = EditNotes?.Trim();
+            return addedPayment;
         }
 
-        try
-        {
-            _db.SaveChanges();
-        }
-        catch (DbUpdateException)
-        {
-            if (addedPayment != null)
-                _db.Entry(addedPayment).State = EntityState.Detached;
-
-            SaveErrorMessage = "Ya existe un pago registrado para este inquilino en ese mes y año.";
-            return;
-        }
-
-        LoadPayments(_currentPropertyId);
-        CancelEdit();
+        // Update existing record
+        _editingPayment.TenantId = EditSelectedTenant!.Id;
+        _editingPayment.Year = (int)EditYear;
+        _editingPayment.Month = (int)EditMonth;
+        _editingPayment.ExpectedRentAmount = EditExpectedRentAmount;
+        _editingPayment.ExpectedExpenseAmount = EditExpectedExpenseAmount;
+        _editingPayment.PaidAmount = EditPaidAmount;
+        _editingPayment.Status = EditStatus;
+        _editingPayment.PaidDate = EditPaidDate?.DateTime;
+        _editingPayment.Notes = EditNotes?.Trim();
+        return null;
     }
 
     private void CancelEdit()
@@ -1062,6 +1171,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         try
         {
             _editingPayment = null;
+            RememberEditedPayment();
             _pendingBeingRegistered = null;
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;

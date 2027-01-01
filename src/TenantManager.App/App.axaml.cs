@@ -12,6 +12,7 @@ using TenantManager.App.Services;
 using TenantManager.App.ViewModels;
 using TenantManager.App.Views;
 using TenantManager.Core.Services.ExpenseRegistration;
+using TenantManager.Core.Services.PaymentRegistration;
 using TenantManager.Mcp;
 
 namespace TenantManager.App;
@@ -25,6 +26,9 @@ public partial class App : Application
     private readonly object _shutdownSync = new();
     private Task? _mcpShutdownTask;
     private static ExpenseRegistrationCoordinator? _expenseCoordinator;
+    private PaymentRegistrationCoordinator? _paymentCoordinator;
+    // Expenses and payments share it, so there is only one confirmation window to answer at a time.
+    private readonly ConfirmationSlot _confirmationSlot = new();
 
     /// <summary>
     /// Shared embedded local MCP server instance managed with the desktop application lifecycle.
@@ -34,6 +38,9 @@ public partial class App : Application
 
     /// <summary>Permission and expiry for registering expenses through MCP, as set in Settings.</summary>
     public static ExpenseRegistrationOptions ExpenseOptions { get; } = new();
+
+    /// <summary>The same for payments. The MCP server has no tools for payments yet, so nothing can propose them.</summary>
+    public static PaymentRegistrationOptions PaymentOptions { get; } = new();
 
     /// <summary>The only part of the expense coordinator meant for the MCP server; it cannot accept proposals.</summary>
     public static IExpenseProposalCoordinator? ExpenseProposals => _expenseCoordinator?.Proposals;
@@ -63,6 +70,7 @@ public partial class App : Application
 
         var settings = SettingsPersistence.LoadSettings();
         CreateExpenseCoordinator(settings);
+        CreatePaymentCoordinator(settings);
         if (settings.IsMcpEnabled)
         {
             var port = settings.McpPort is > 0 and <= 65535 ? settings.McpPort : LocalMcpHttpServer.DefaultPort;
@@ -96,25 +104,44 @@ public partial class App : Application
             () => new AppDbContext(connectionString),
             new ExpenseAuditLog(ExpenseAuditLog.GetDefaultFilePath()),
             () => ExpenseOptions.IsWriteEnabled,
-            () => ExpenseOptions.ExpiryMinutes);
+            () => ExpenseOptions.ExpiryMinutes,
+            confirmationSlot: _confirmationSlot);
 
         _ = new ExpenseConfirmationPresenter(
             _expenseCoordinator,
             action => Dispatcher.UIThread.Post(action),
-            ShowExpenseConfirmation,
+            viewModel => ShowConfirmation(new ExpenseConfirmationWindow(viewModel)),
             propertyId => (GetMainWindow()?.DataContext as MainViewModel)?.RefreshExpenses(propertyId));
+    }
+
+    private void CreatePaymentCoordinator(AppSettings settings)
+    {
+        PaymentOptions.IsWriteEnabled = settings.IsMcpPaymentWriteEnabled;
+        PaymentOptions.ExpiryMinutes = settings.McpExpenseExpiryMinutes;
+
+        var connectionString = DatabasePath.ConnectionString;
+        _paymentCoordinator = new PaymentRegistrationCoordinator(
+            () => new AppDbContext(connectionString),
+            new PaymentAuditLog(PaymentAuditLog.GetDefaultFilePath()),
+            PaymentOptions,
+            confirmationSlot: _confirmationSlot);
+
+        _ = new PaymentConfirmationPresenter(
+            _paymentCoordinator,
+            action => Dispatcher.UIThread.Post(action),
+            viewModel => ShowConfirmation(new PaymentConfirmationWindow(viewModel)),
+            propertyId => (GetMainWindow()?.DataContext as MainViewModel)?.RefreshPayments(propertyId));
     }
 
     private Window? GetMainWindow() => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
 
-    private void ShowExpenseConfirmation(ExpenseConfirmationViewModel viewModel)
+    private void ShowConfirmation(Window window)
     {
         var owner = GetMainWindow() ?? throw new InvalidOperationException("There is no main window.");
         if (owner.WindowState == WindowState.Minimized)
             owner.WindowState = WindowState.Normal;
 
-        // Not modal: the user can look at the expenses, or disable the permission, before answering.
-        var window = new ExpenseConfirmationWindow(viewModel);
+        // Not modal: the user can look at the data, or disable the permission, before answering.
         window.Show(owner);
         window.Activate();
     }
@@ -123,6 +150,7 @@ public partial class App : Application
     {
         // From here on nothing else can be proposed or registered; a save past its checks ends or is undone.
         ExpenseOptions.Close();
+        PaymentOptions.Close();
 
         lock (_shutdownSync)
         {
@@ -141,7 +169,8 @@ public partial class App : Application
                 // DiscardAll may wait longer for a save than the exit does; SQLite undoes a save cut by the exit.
                 _mcpShutdownTask = Task.WhenAll(
                     Task.Run(() => McpServer.ShutdownAsync(McpShutdownTimeout)),
-                    Task.Run(() => _expenseCoordinator?.DiscardAll()));
+                    Task.Run(() => _expenseCoordinator?.DiscardAll()),
+                    Task.Run(() => _paymentCoordinator?.DiscardAll()));
             }
 
             return _mcpShutdownTask;

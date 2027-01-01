@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using TenantManager.App.Data;
+using TenantManager.Core.Services.ExpenseRegistration;
 
 namespace TenantManager.Core.Services.PaymentRegistration;
 
@@ -22,11 +23,13 @@ public sealed class PaymentRegistrationCoordinator : IPaymentConfirmationCoordin
 
     /// <param name="dbFactory">Creates a new writable context on each call. There is no default database.</param>
     /// <param name="options">Permission and expiry for payments; read on each operation.</param>
+    /// <param name="confirmationSlot">Shared with other coordinators to allow only one pending confirmation among all of them.</param>
     public PaymentRegistrationCoordinator(
         Func<AppDbContext> dbFactory,
         PaymentAuditLog audit,
         PaymentRegistrationOptions options,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        ConfirmationSlot? confirmationSlot = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(audit);
@@ -34,7 +37,7 @@ public sealed class PaymentRegistrationCoordinator : IPaymentConfirmationCoordin
 
         clock ??= () => DateTimeOffset.UtcNow;
         _options = options;
-        _store = new PaymentProposalStore(clock);
+        _store = new PaymentProposalStore(clock, confirmationSlot);
         _builder = new PaymentProposalBuilder(dbFactory, clock);
         _commit = new PaymentCommitService(dbFactory, audit, options, clock);
         Proposals = new ProposalCoordinator(this);

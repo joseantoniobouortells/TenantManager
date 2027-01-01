@@ -21,6 +21,10 @@ public sealed class PaymentAuditLog
         _path = Path.GetFullPath(path.Trim());
     }
 
+    /// <summary>In the same folder as the audit of expenses, also when its path comes from the environment variable.</summary>
+    public static string GetDefaultFilePath() =>
+        Path.Combine(Path.GetDirectoryName(ExpenseAuditLog.GetDefaultFilePath())!, FileName);
+
     internal void WriteStarted(DateTimeOffset now, PaymentProposal proposal) => ExpenseAuditLog.Append(_path, new
     {
         timeUtc = now.UtcDateTime,

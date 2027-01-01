@@ -40,10 +40,12 @@ internal sealed class ExpenseProposalStore
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Queue<string> _finalIds = new();
     private readonly Func<DateTimeOffset> _clock;
+    private readonly ConfirmationSlot? _slot;
 
-    public ExpenseProposalStore(Func<DateTimeOffset> clock)
+    public ExpenseProposalStore(Func<DateTimeOffset> clock, ConfirmationSlot? slot = null)
     {
         _clock = clock;
+        _slot = slot;
     }
 
     public ExpenseProposalStatus Add(ExpenseProposalDraft draft, TimeSpan lifetime)
@@ -74,7 +76,8 @@ internal sealed class ExpenseProposalStore
     {
         lock (_sync)
         {
-            ExpireDue(_clock());
+            var now = _clock();
+            ExpireDue(now);
             if (!TryFind(proposalId, out var entry))
                 return (NotFound(), false);
             if (!string.Equals(entry.Proposal.Digest, digest, StringComparison.Ordinal))
@@ -86,7 +89,8 @@ internal sealed class ExpenseProposalStore
                 return (ExpiredResult(entry), false);
             if (entry.State != ExpenseProposalState.Proposed)
                 return (ExpenseRegistrationResult.Success(entry.ToStatus()), false);
-            if (_entries.Values.Any(e => e.State == ExpenseProposalState.AwaitingConfirmation))
+            if (_entries.Values.Any(e => e.State == ExpenseProposalState.AwaitingConfirmation) ||
+                _slot?.TryAcquire(entry.Proposal.Id, entry.Proposal.ExpiresAt, now) == false)
             {
                 return (ExpenseRegistrationResult.Failure(
                     ExpenseRegistrationErrorCodes.ConfirmationInProgress,
@@ -139,6 +143,12 @@ internal sealed class ExpenseProposalStore
             }
             if (entry.State != ExpenseProposalState.AwaitingConfirmation || entry.IsSaving)
                 return (null, ExpenseRegistrationResult.Success(entry.ToStatus()));
+            if (_slot?.TryBeginSave(entry.Proposal.Id) == false)
+            {
+                // It expired after the check above and another proposal is already awaiting confirmation.
+                SetFinal(entry, Expired(entry.Proposal));
+                return (null, ExpiredResult(entry));
+            }
 
             entry.IsSaving = true;
             return (entry.Proposal, ExpenseRegistrationResult.Success(entry.ToStatus()));
@@ -181,7 +191,10 @@ internal sealed class ExpenseProposalStore
         lock (_sync)
         {
             foreach (var id in _entries.Values.Where(e => !e.IsSaving).Select(e => e.Proposal.Id).ToList())
+            {
                 _entries.Remove(id);
+                _slot?.Release(id);
+            }
             _finalIds.Clear();
         }
     }
@@ -219,6 +232,7 @@ internal sealed class ExpenseProposalStore
         entry.State = outcome.State;
         entry.Outcome = outcome;
         entry.IsSaving = false;
+        _slot?.Release(entry.Proposal.Id);
 
         _finalIds.Enqueue(entry.Proposal.Id);
         while (_finalIds.Count > MaxFinalProposals)

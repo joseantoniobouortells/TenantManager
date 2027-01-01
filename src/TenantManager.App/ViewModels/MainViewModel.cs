@@ -95,6 +95,16 @@ public class MainViewModel : ViewModelBase
         Dashboard.Refresh(propertyId);
     }
 
+    /// <summary>Shows payments saved by another AppDbContext, without losing a payment that is being edited.</summary>
+    public void RefreshPayments(int propertyId)
+    {
+        // Another property loads its data when it is selected.
+        if (SelectedProperty?.Id != propertyId) return;
+
+        PaymentList.RefreshPayments(propertyId);
+        Dashboard.Refresh(propertyId);
+    }
+
     private void LoadProperties()
     {
         _db.ChangeTracker.Clear();
