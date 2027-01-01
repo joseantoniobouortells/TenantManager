@@ -75,11 +75,11 @@ Check **Settings → Local MCP Server** to verify status `Running on http://127.
 
 `rowsJson` is an array such as `[{"rowFingerprint": "…", "categoryId": 1, "year": 2026, "month": 12, "concept": "Optional", "acceptDuplicate": false}]`. Amounts are always read from the file: a row with `amount` is refused.
 
-A column mapping, sent or saved, can complete what the headers do not say, but not contradict them. The proposal is refused with `invalid_rows` if the mapping leaves out or changes the detected currency column, takes the balance or credit column as the charge, takes as the debit column one that is not recognised as debit by its header, or inverts the sign.
+A column mapping, sent or saved, can complete what the headers do not say, but not contradict them. The proposal is refused with `invalid_rows` if the mapping leaves out or changes the detected currency column, takes the balance or credit column as the charge, takes as the debit column one that is not recognised as debit by its header, or inverts the sign. A longer header with a balance or credit word, such as `Saldo contable` or `Credit amount`, counts as a balance or credit column.
 
-All the cells of each selected row are also checked, mapped or not. The row is refused if its text has the keywords of an internal transfer or a refund, or if a cell contains only a currency other than EUR, or an amount with it. A currency code inside a longer text does not count.
+All the cells of each selected row are also checked, mapped or not. The row is refused if its text has the keywords of an internal transfer or a refund, or if a cell contains only a currency other than EUR, or an amount with it. Keywords match regardless of case, accents, repeated spaces and plural. The currency can be a code, a symbol (`US $`) or a name (`49,07 dólares`). A currency inside a longer text does not count.
 
-The preview still shows its result. Limitations: a statement with positive charges in a column that is not recognised as a debit column cannot be registered from the file, and neither can a charge in EUR whose row also shows the original amount in another currency; use `propose_single_expense`. A currency that appears only in the header, in the text above the table or in the number format of Excel is not detected.
+The preview still shows its result. Limitations: a statement with positive charges in a column that is not recognised as a debit column cannot be registered from the file. Neither can a statement whose only amount column is signed and named `Cargo/Abono`, `Debe/Haber` or `Debit/Credit`, because that header counts as a credit column, nor a charge in EUR whose row also shows the original amount in another currency. In these cases, use `propose_single_expense`. A currency that appears only in the header, in the text above the table or in the number format of Excel is not detected.
 
 If `headerRowIndex` does not point to the real header row, the balance column is not recognised, and a negative balance could be taken as the amount of an expense. The user must check the amounts in the confirmation window before accepting.
 
@@ -106,8 +106,10 @@ States: `proposed`, `awaiting_confirmation`, `registered`, `rejected`, `expired`
 | `unexpected_error` | Unexpected failure. Do not assume that anything was saved |
 
 For `propose_statement_expenses`, the order of the checks decides the code:
+- **First of all:** whether the server is the one of the open application. If not, every call returns `write_unavailable`, even with an invalid `rowsJson`.
+- **Before the file and the permission:** an invalid `rowsJson`, that is, one that is not a JSON array of rows with the expected properties, or that includes `amount`. It returns `invalid_rows` even if the permission is disabled, so this code does not mean that the permission is enabled. No proposal is created and nothing is written.
 - **Before the permission:** problems loading the file (path, type, size, access, Base64) and an unreadable `mappingOverrideJson`. They return the same codes as the preview, such as `file_not_found` or `invalid_mapping_override`.
-- **After the permission:** the sheet, reading the content of the file, and a mapping that contradicts the headers. They return `invalid_rows`.
+- **After the permission:** the sheet, reading the content of the file, a mapping that contradicts the headers, and the data of each row. They return `invalid_rows`. If the only problem is probable duplicates that were not accepted, the code is `duplicate_not_accepted`. If the database cannot be read, it is `write_unavailable`.
 
 With the application closed, `--bridge` returns the JSON-RPC error `-32001`.
 

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
@@ -23,6 +24,13 @@ internal sealed record ExpenseProposalDraft(
 internal sealed class ExpenseProposalBuilder
 {
     private const int MaxConceptLength = 200;
+
+    // Whole words of a header normalized by BankColumnMappingDetector. A credit card is not a credit.
+    private static readonly Regex BalanceHeaderRegex = new(
+        @"\b(?:saldos?|balances?|disponibles?)\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex CreditHeaderRegex = new(
+        @"\b(?:abonos?|haber|(?<!\btarjetas? (?:de )?)creditos?|credits?(?! cards?\b)|deposits?|inflows?|ingresos?)\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Func<AppDbContext> _dbFactory;
     private readonly string? _mappingsFilePath;
@@ -266,8 +274,22 @@ internal sealed class ExpenseProposalBuilder
 
         return null;
 
-        BankColumnRole RoleOf(int? index) =>
-            columns.FirstOrDefault(c => c.ColumnIndex == index)?.SuggestedRole ?? BankColumnRole.Unknown;
+        BankColumnRole RoleOf(int? index)
+        {
+            var column = columns.FirstOrDefault(c => c.ColumnIndex == index);
+            if (column == null)
+                return BankColumnRole.Unknown;
+            if (column.SuggestedRole != BankColumnRole.Unknown)
+                return column.SuggestedRole;
+
+            // The detector only knows complete headers, and the preview depends on its roles. "Saldo contable" is unknown
+            // to it, but here it counts as the balance. NormalizeHeader joins the words around other punctuation, line
+            // breaks, tabs and hard spaces, so they become spaces first: "Saldo(EUR)" would be a single word.
+            var header = BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\s]", " "));
+            if (BalanceHeaderRegex.IsMatch(header))
+                return BankColumnRole.Balance;
+            return CreditHeaderRegex.IsMatch(header) ? BankColumnRole.Credit : BankColumnRole.Unknown;
+        }
     }
 
     private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row)

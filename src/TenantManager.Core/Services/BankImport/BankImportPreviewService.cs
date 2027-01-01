@@ -47,17 +47,13 @@ public static class BankImportPreviewService
         @"\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4})\b",
         RegexOptions.Compiled);
 
-    private static readonly string[] TransferKeywords =
-    {
+    private static readonly Regex TransferKeywordsRegex = BuildKeywordsRegex(
         "traspaso", "transferencia entre cuentas", "entre cuentas propias", "cuenta propia",
-        "internal transfer", "own account transfer", "transfer between accounts", "traspaso interno"
-    };
+        "internal transfer", "own account transfer", "transfer between accounts", "traspaso interno");
 
-    private static readonly string[] RefundKeywords =
-    {
+    private static readonly Regex RefundKeywordsRegex = BuildKeywordsRegex(
         "devolucion", "reembolso", "retrocesion", "abono recibo", "anulacion",
-        "refund", "reversal", "chargeback", "cashback"
-    };
+        "refund", "reversal", "chargeback", "cashback");
 
     private static readonly string[] IncomeKeywords =
     {
@@ -109,7 +105,36 @@ public static class BankImportPreviewService
         @"(EUR|USD|GBP|CHF|€|\$|£)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex CurrencyWordRegex = new(@"\p{L}*\p{Sc}|\p{L}+", RegexOptions.Compiled);
+    private const string DottedDatePattern = @"(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:\d{4}|\d{2})";
+
+    // Splits a text without accents and in lower case into currency symbols, currency names and other words.
+    // "us $" and "$ us" count by their symbol. A name that is also a common word in singular ("libra", "corona")
+    // only counts after an amount, or before one with decimals: "corona 12" can be an address.
+    // A date with dots, such as "02.12.2026", is not an amount.
+    private static readonly Regex CurrencyWordRegex = new(
+        @"(?:(?<!\p{L})(?:us|u\.s\.|ca|au|nz|hk|mx|[acrs])[\s.\-]*|\p{L}*)(?<symbol>\p{Sc})(?:\s*us(?!\p{L}))?
+        |(?<!\p{L})(?<name>
+            (?:(?:us|american|canadian|australian)\s+|u\.\s*s\.\s*)?dollars?
+            |dolar(?:es)?(?:\s+(?:estadounidenses?|americanos?|canadienses?|australianos?|usa|us|ee\.?\s*uu\.?))?
+            |libras?\s+esterlinas?|libras
+            |(?:british\s+)?pounds?\s+sterling|british\s+pounds?|pounds
+            |francos?\s+suizos?|francos|(?:swiss\s+)?francs?
+            |(?:japanese\s+)?yen(?:es|s)?(?:\s+japones(?:es)?)?
+            |(?:chinese\s+)?yuan(?:es|s)?(?:\s+chinos?)?
+            |pesos?\s+(?:mexicanos?|argentinos?|chilenos?|colombianos?|uruguayos?|dominicanos?)|pesos
+            |(?:mexican|argentine|chilean|colombian)\s+pesos?
+            |coronas?\s+(?:suecas?|noruegas?|danesas?|checas?)|coronas
+            |(?:swedish|norwegian|danish|czech)\s+(?:crowns?|kron(?:a|e|er|or))|crowns
+            |real(?:es)?\s+brasilen[oa]s?|reales|brazilian\s+real(?:s|es)?
+            |liras?\s+turcas?|liras|turkish\s+liras?
+            |rupias?(?:\s+indias?)?|(?:indian\s+)?rupees?
+            |(?:moroccan\s+)?dirham(?:e?s)?(?:\s+marroqui(?:e?s)?)?
+            |rublos?|ro?ubles?|z[lł]otys?|dinar(?:es|s)?
+            |(?:(?<=^[\s+(\-]*(?!" + DottedDatePattern + @"[.,\s]*\p{L})\d[\d.,\s]*)(?:libra|pound|franco|peso|corona|crown|real|lira))
+            |(?:libra|pound|franco|peso|corona|crown|real|lira)(?=[^\p{L}]*\d[.,]\d{1,2}(?![\d.,/])(?<!(?<![\d.,])" + DottedDatePattern + @"))
+        )(?!\p{L})
+        |\p{L}+",
+        RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // ISO 4217 codes in use, without EUR.
     private static readonly HashSet<string> ForeignCurrencyCodes = new((
@@ -911,20 +936,19 @@ public static class BankImportPreviewService
 
     /// <summary>
     /// Returns the currency other than EUR of a cell that contains only a currency, or an amount with its currency.
-    /// Otherwise null: a currency code inside a longer text does not count.
+    /// Otherwise null: a currency code or name inside a longer text does not count. A name is returned as written,
+    /// without accents, because "pesos" or "dolares" do not say which ones.
     /// </summary>
     internal static string? FindForeignCurrency(string cell)
     {
         string? foreign = null;
-        foreach (Match match in CurrencyWordRegex.Matches(cell))
+        foreach (Match match in CurrencyWordRegex.Matches(NormalizeForMatching(cell)))
         {
-            // "US$" and "R$" count by their symbol.
-            var word = match.Value;
-            bool isSymbol = char.GetUnicodeCategory(word[^1]) == UnicodeCategory.CurrencySymbol;
-            var currency = NormalizeCurrency(isSymbol ? word[^1..] : word, null);
+            var symbol = match.Groups["symbol"];
+            var currency = NormalizeCurrency(symbol.Success ? symbol.Value : match.Value, null);
             if (currency == "EUR")
                 continue;
-            if (!isSymbol && !ForeignCurrencyCodes.Contains(currency))
+            if (!symbol.Success && !match.Groups["name"].Success && !ForeignCurrencyCodes.Contains(currency))
                 return null;
             foreign ??= currency;
         }
@@ -973,11 +997,20 @@ public static class BankImportPreviewService
     internal static BankMovementClassification? ClassifyByKeywords(string text)
     {
         var norm = NormalizeForMatching(text);
-        if (TransferKeywords.Any(k => ContainsWholePhrase(norm, k)))
+        if (TransferKeywordsRegex.IsMatch(norm))
             return BankMovementClassification.InternalTransfer;
-        if (RefundKeywords.Any(k => ContainsWholePhrase(norm, k)))
+        if (RefundKeywordsRegex.IsMatch(norm))
             return BankMovementClassification.RefundOrReversal;
         return null;
+    }
+
+    /// <summary>Whole phrases of a normalized text, with any spaces between words and each word in singular or plural.</summary>
+    private static Regex BuildKeywordsRegex(params string[] keywords)
+    {
+        var phrases = keywords.Select(k => string.Join(@"\s+", k.Split(' ').Select(word => $"{word}(?:e?s)?")));
+        return new Regex(
+            $"(?<![a-z0-9])(?:{string.Join('|', phrases)})(?![a-z0-9])",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
     }
 
     /// <summary>Grades one charge against the expenses already stored for the property.</summary>

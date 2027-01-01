@@ -845,6 +845,410 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
         Assert.Equal(45.20m, proposed.GetProperty("total").GetDecimal());
     }
 
+    // ---- Section 4: longer balance and credit headers ----
+
+    [Theory]
+    [InlineData("Saldo contable")]
+    [InlineData("SALDO CONTABLE")]
+    [InlineData("Saldo disponible")] // already a recognised balance header
+    [InlineData("Saldo al final del día")]
+    [InlineData("Accounting balance")]
+    [InlineData("Abono en cuenta")]
+    [InlineData("Abonos del periodo")]
+    [InlineData("Total abonos")]
+    [InlineData("Credit amount")]
+    public void A_longer_balance_or_credit_header_cannot_be_used_as_the_amount(string columnHeader)
+    {
+        // A negative value reads as a charge, so only the header tells that it is not one.
+        var content = Utf8($"{Header};{columnHeader}", "02/12/2026;Cargo Lira;-45,13;EUR;-1500,07");
+
+        AssertMappingRejected(content, Mapping(amount: 4, currency: 3, debitIsNegative: true));
+    }
+
+    [Theory]
+    [InlineData("Saldo contable")]
+    [InlineData("Saldo disponible")]
+    [InlineData("Abono en cuenta")]
+    [InlineData("Total abonos")]
+    public void A_longer_balance_or_credit_header_cannot_be_used_as_the_debit(string columnHeader)
+    {
+        var content = Utf8($"Fecha;Concepto;{columnHeader};Divisa", "02/12/2026;Cargo Lira;1500,07;EUR");
+
+        AssertMappingRejected(content, Mapping(debit: 2, currency: 3, debitIsNegative: false));
+    }
+
+    [Theory]
+    [InlineData("Importe", "-45,13", false)]
+    [InlineData("Importe operación", "-45,13", false)]
+    [InlineData("Cargo", "45,13", true)]
+    public void A_legitimate_charge_column_next_to_a_Saldo_contable_column_can_still_be_mapped(
+        string columnHeader, string amount, bool asDebit)
+    {
+        var content = Utf8($"Fecha;Concepto;{columnHeader};Divisa;Saldo contable",
+            $"02/12/2026;Cargo Lira;{amount};EUR;1500,07");
+        var mapping = asDebit
+            ? Mapping(debit: 2, currency: 3, debitIsNegative: false)
+            : Mapping(amount: 2, currency: 3, debitIsNegative: true);
+        var fingerprint = Fingerprints(Preview(content, mapping: mapping)).Single();
+
+        var proposed = Ok(Statement(content, Rows(fingerprint), mapping: mapping));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+    }
+
+    /// <summary>Fixes what the preview says today about such a file: the stricter check belongs to the proposal.</summary>
+    [Fact]
+    public void The_preview_of_a_file_with_a_Saldo_contable_column_does_not_change()
+    {
+        var content = Utf8(Header + ";Saldo contable", "02/12/2026;Cargo Lira;-45,13;EUR;-1500,07");
+
+        var preview = _f.Preview("a.csv", content);
+
+        Assert.Equal(
+            new[]
+            {
+                BankColumnRole.OperationDate, BankColumnRole.Concept, BankColumnRole.Amount, BankColumnRole.Currency,
+                BankColumnRole.Unknown
+            },
+            preview.DetectedColumns.Select(c => c.SuggestedRole));
+        Assert.Equal("saldo contable", preview.DetectedColumns[4].NormalizedHeader);
+        Assert.Null(preview.AppliedMapping!.BalanceColumnIndex);
+        var row = Assert.Single(preview.Rows);
+        Assert.Equal(BankMovementClassification.CandidateExpense, row.Classification);
+        Assert.Equal(-45.13m, row.SignedAmount);
+    }
+
+    // ---- Section 4: other ways to write a transfer, a refund or a currency ----
+
+    [Theory]
+    [InlineData("Transferencia  entre cuentas", "internal_transfer")]
+    [InlineData("TRANSFERENCIA   ENTRE   CUENTAS", "internal_transfer")]
+    [InlineData("Transferencias entre cuentas", "internal_transfer")]
+    [InlineData("Traspasos", "internal_transfer")]
+    [InlineData("TRÁSPASOS internos", "internal_transfer")]
+    [InlineData("Cuentas propias", "internal_transfer")]
+    [InlineData("Internal transfers", "internal_transfer")]
+    [InlineData("Own account  transfers", "internal_transfer")]
+    [InlineData("Transfers between accounts", "internal_transfer")]
+    [InlineData("Devoluciones", "refund")]
+    [InlineData("DEVOLUCIONES recibos", "refund")]
+    [InlineData("Reembolsos", "refund")]
+    [InlineData("Retrocesiones", "refund")]
+    [InlineData("Anulaciónes", "refund")]
+    [InlineData("Abonos recibos", "refund")]
+    [InlineData("Refunds", "refund")]
+    [InlineData("REVERSALS", "refund")]
+    [InlineData("Chargebacks", "refund")]
+    public void A_keyword_with_repeated_spaces_plural_case_or_accents_refuses_the_row(string text, string code)
+    {
+        var content = Utf8(Header, $"02/12/2026;{text};-45,13;EUR");
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, code);
+    }
+
+    [Theory]
+    [InlineData("49,07 dólares")]
+    [InlineData("49,07 DOLARES")]
+    [InlineData("1,00 dólar")]
+    [InlineData("-49,07 dollars")]
+    [InlineData("1.00 dollar")]
+    [InlineData("49,07 US $")]
+    [InlineData("US $ 49,07")]
+    [InlineData("49,07 libras")]
+    [InlineData("1,00 libra")]
+    [InlineData("49,07 libras esterlinas")]
+    [InlineData("49.07 pounds")]
+    [InlineData("1.00 pound")]
+    [InlineData("49,07 francos suizos")]
+    [InlineData("1,00 franco suizo")]
+    [InlineData("49.07 Swiss francs")]
+    [InlineData("4907 yenes")]
+    [InlineData("1 yen")]
+    [InlineData("49,07 pesos")]
+    [InlineData("49,07 coronas")]
+    [InlineData("Dólares")]
+    public void A_currency_written_with_words_or_a_separated_symbol_refuses_the_row(string cell)
+    {
+        var content = Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{cell}");
+        AssertColumnNotMapped(content, 4);
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, "other_currency");
+    }
+
+    [Theory]
+    [InlineData("49,07 dólares")]
+    [InlineData("49,07 US $")]
+    public void A_concept_that_is_only_an_amount_in_another_currency_refuses_the_row(string concept)
+    {
+        var content = Utf8(Header, $"02/12/2026;{concept};-45,13;EUR");
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, "other_currency");
+    }
+
+    [Theory]
+    [InlineData("49,07 euros")]
+    [InlineData("49,07 Euros")]
+    [InlineData("1,00 euro")]
+    [InlineData("49,07 EUR")]
+    [InlineData("49,07 €")]
+    [InlineData("Ferretería Libra")]
+    [InlineData("Calle Corona 12")]
+    [InlineData("Trasteros del Norte")]
+    [InlineData("Papelería El Dólar 3")]
+    [InlineData("Reparación 2 francos del portal")]
+    [InlineData("Cambio de 3 libras de yeso")]
+    [InlineData("Bar Los Pesos")]
+    [InlineData("Transferencia a Fontanería Lira")]
+    [InlineData("Devolved Cirro SL")]
+    [InlineData("Roble")]
+    [InlineData("Robles")]
+    [InlineData("Robles 12")]
+    public void A_text_that_only_looks_like_a_currency_or_a_keyword_is_proposed(string text)
+    {
+        foreach (var content in new[]
+        {
+            Utf8(Header, $"02/12/2026;{text};-45,13;EUR"),
+            Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{text}")
+        })
+        {
+            var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content)).Single())));
+
+            Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+        }
+    }
+
+    // ---- Section 4: punctuation in headers, more currencies and near misses ----
+
+    [Theory]
+    [InlineData("Saldo(EUR)")]
+    [InlineData("Saldo (EUR)")]
+    [InlineData("Saldo_contable")]
+    [InlineData("Saldo/Disponible")]
+    [InlineData("Balance(EUR)")]
+    [InlineData("Abono(EUR)")]
+    [InlineData("Abonos.periodo")]
+    [InlineData("Crédito (EUR)")]
+    public void A_balance_or_credit_header_with_punctuation_cannot_be_used_as_the_amount(string columnHeader)
+    {
+        var content = Utf8($"{Header};{columnHeader}", "02/12/2026;Cargo Lira;-45,13;EUR;-1500,07");
+
+        AssertMappingRejected(content, Mapping(amount: 4, currency: 3, debitIsNegative: true));
+    }
+
+    [Theory]
+    [InlineData("Tarjeta de crédito")]
+    [InlineData("Tarjeta crédito")]
+    [InlineData("Importe tarjeta de crédito")]
+    [InlineData("Importe (tarjetas de crédito)")]
+    [InlineData("Credit card")]
+    [InlineData("Credit cards amount")]
+    public void An_unrecognised_credit_card_header_can_still_be_mapped_as_the_amount(string columnHeader)
+    {
+        var content = Utf8($"Fecha;Concepto;{columnHeader};Divisa", "02/12/2026;Cargo Lira;-45,13;EUR");
+        var mapping = Mapping(amount: 2, currency: 3, debitIsNegative: true);
+
+        var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content, mapping: mapping)).Single()),
+            mapping: mapping));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("Corona 49,07")]
+    [InlineData("49,07 pesos mexicanos")]
+    [InlineData("A $ 49,07")]
+    public void Another_currency_before_or_after_the_amount_refuses_the_row(string cell)
+    {
+        var content = Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{cell}");
+        AssertColumnNotMapped(content, 4);
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, "other_currency");
+    }
+
+    [Theory]
+    [InlineData("Corona 12")]
+    [InlineData("02/12/2026 libra")]
+    [InlineData("02.12.2026 libra")]
+    [InlineData("02-12-2026 corona")]
+    [InlineData("Corona 02.12.2026")]
+    [InlineData("Libra 02/12/2026")]
+    [InlineData("4907")]
+    [InlineData("-45,13")]
+    [InlineData("12/2026 #07 (+3)")]
+    public void A_concept_with_a_number_a_date_or_only_signs_is_not_another_currency(string concept)
+    {
+        var content = Utf8(Header, $"02/12/2026;{concept};-45,13;EUR");
+
+        var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content)).Single())));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("Traspasosur SL")]
+    [InlineData("Refundsa")]
+    [InlineData("Reembolsosa")]
+    [InlineData("Devolucionesur")]
+    [InlineData("Reversalsoft")]
+    [InlineData("Cuentas propiasa")]
+    public void A_word_that_only_starts_like_a_plural_keyword_is_proposed(string concept)
+    {
+        var content = Utf8(Header, $"02/12/2026;{concept};-45,13;EUR");
+
+        var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content)).Single())));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("Traspasos", BankMovementClassification.InternalTransfer)]
+    [InlineData("Devoluciones", BankMovementClassification.RefundOrReversal)]
+    public void The_preview_classifies_a_plural_keyword(string concept, BankMovementClassification expected)
+    {
+        var preview = _f.Preview("a.csv", Utf8(Header, $"02/12/2026;{concept};-45,13;EUR"));
+
+        Assert.Equal(expected, Assert.Single(preview.Rows).Classification);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("no es json")]
+    [InlineData("""[{"rowFingerprint":"x","propertyId":1}]""")]
+    [InlineData("""[{"rowFingerprint":"x","amount":1.01}]""")]
+    public void Bad_rowsJson_with_the_permission_disabled_gives_invalid_rows_and_writes_nothing(string rowsJson)
+    {
+        var content = Utf8(Header, "02/12/2026;Cargo Lira;-1,01;EUR");
+        var before = DbHash();
+        _f.WriteEnabled = false;
+
+        var error = Error(Statement(content, rowsJson), "invalid_rows");
+
+        // The rows are refused while they are read, so the answer carries no proposal at all.
+        Assert.False(error.TryGetProperty("proposal", out _));
+        Assert.Null(_f.Coordinator.GetPendingConfirmation());
+        Assert.Equal(before, DbHash());
+    }
+
+    [Fact]
+    public void An_empty_row_list_with_the_permission_disabled_gives_write_disabled_and_writes_nothing()
+    {
+        var content = Utf8(Header, "02/12/2026;Cargo Lira;-1,01;EUR");
+        var before = DbHash();
+        _f.WriteEnabled = false;
+
+        var error = Error(Statement(content, "[]"), "write_disabled");
+
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("proposal").ValueKind);
+        Assert.Null(_f.Coordinator.GetPendingConfirmation());
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [InlineData("49,07 libra")]
+    [InlineData("1.234,56 libra")]
+    [InlineData("1.234.567 libra")]
+    [InlineData("02.12.2026 49,07 libra")]
+    public void An_amount_in_pounds_in_an_unmapped_cell_or_the_concept_refuses_the_row(string text)
+    {
+        var unmapped = Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{text}");
+        AssertColumnNotMapped(unmapped, 4);
+
+        AssertLastRowRefused(unmapped, mapping: null, headerRowIndex: null, "other_currency");
+        AssertLastRowRefused(Utf8(Header, $"02/12/2026;{text};-45,13;EUR"), mapping: null, headerRowIndex: null,
+            "other_currency");
+    }
+
+    [Theory]
+    [InlineData("2.1.26 libra")]
+    [InlineData("libra 02.12.26")]
+    public void A_short_date_next_to_libra_in_an_unmapped_cell_or_the_concept_is_proposed(string text)
+    {
+        var unmapped = Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{text}");
+        AssertColumnNotMapped(unmapped, 4);
+
+        foreach (var content in new[] { unmapped, Utf8(Header, $"02/12/2026;{text};-45,13;EUR") })
+        {
+            var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content)).Single())));
+
+            Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+        }
+    }
+
+    [Theory]
+    [InlineData("49,07 rubles")]
+    [InlineData("1.00 ruble")]
+    [InlineData("49,07 roubles")]
+    [InlineData("49,07 rublos")]
+    [InlineData("4907 yenes japoneses")]
+    [InlineData("4907 Japanese yen")]
+    [InlineData("49,07 yuanes chinos")]
+    [InlineData("49,07 rupias indias")]
+    [InlineData("49,07 dírhams marroquíes")]
+    [InlineData("49,07 dólares EE.UU.")]
+    [InlineData("49,07 dólares EE. UU.")]
+    [InlineData("49,07 U.S. dollars")]
+    public void A_currency_with_its_country_or_another_name_in_a_cell_or_the_concept_refuses_the_row(string text)
+    {
+        var unmapped = Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-45,13;EUR;{text}");
+        AssertColumnNotMapped(unmapped, 4);
+
+        AssertLastRowRefused(unmapped, mapping: null, headerRowIndex: null, "other_currency");
+        AssertLastRowRefused(Utf8(Header, $"02/12/2026;{text};-45,13;EUR"), mapping: null, headerRowIndex: null,
+            "other_currency");
+    }
+
+    // ---- Section 4: headers with line breaks, tabs or hard spaces ----
+
+    /// <summary>The preview reads the header with its separator, so the answer does not come from another cause.</summary>
+    private void AssertRawHeader(byte[] content, string mapping, int columnIndex, string expected)
+    {
+        var column = Json(Preview(content, mapping: mapping)).GetProperty("detectedColumns")[columnIndex];
+
+        Assert.Equal(expected, Str(column, "rawHeader"));
+    }
+
+    [Theory]
+    [InlineData("Saldo\ncontable")]
+    [InlineData("Saldo\tcontable")]
+    [InlineData("Saldo\u00A0contable")]
+    [InlineData("Abono\nen cuenta")]
+    [InlineData("Abono\ten\tcuenta")]
+    [InlineData("Abono\u00A0en\u00A0cuenta")]
+    public void A_balance_or_credit_header_split_by_other_blanks_cannot_be_used_as_the_amount(string columnHeader)
+    {
+        var content = Utf8($"{Header};\"{columnHeader}\"", "02/12/2026;Cargo Lira;-45,13;EUR;-1500,07");
+        var mapping = Mapping(amount: 4, currency: 3, debitIsNegative: true);
+        AssertRawHeader(content, mapping, 4, columnHeader);
+
+        AssertMappingRejected(content, mapping);
+    }
+
+    [Theory]
+    [InlineData("Cifra\npagada")]
+    [InlineData("Cifra de la\noperación")]
+    public void An_unrecognised_header_with_a_line_break_can_still_be_mapped_as_the_amount(string columnHeader)
+    {
+        var content = Utf8($"Fecha;Concepto;\"{columnHeader}\";Divisa", "02/12/2026;Cargo Lira;-45,13;EUR");
+        var mapping = Mapping(amount: 2, currency: 3, debitIsNegative: true);
+        AssertRawHeader(content, mapping, 2, columnHeader);
+
+        var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content, mapping: mapping)).Single()),
+            mapping: mapping));
+
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("-45,13")]
+    [InlineData("45,13")]
+    public void A_signed_Cargo_Abono_column_cannot_be_used_as_the_amount(string amount)
+    {
+        var content = Utf8("Fecha;Concepto;Cargo/Abono;Divisa", $"02/12/2026;Cargo Lira;{amount};EUR");
+
+        AssertMappingRejected(content,
+            Mapping(amount: 2, currency: 3, debitIsNegative: amount.StartsWith('-')));
+    }
+
     [Fact]
     public void Neither_the_preview_nor_the_proposal_returns_the_raw_cells()
     {
