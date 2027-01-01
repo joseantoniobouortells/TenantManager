@@ -69,7 +69,7 @@ Cuando José Antonio te pida trabajar con la cola, lee `fuentes/proyectos/tenant
 
 **Si una petición queda bloqueada** o no es APTA tras la segunda revisión, haz un commit WIP y márcala como bloqueada en la cola, con el motivo. Sigue con la siguiente solo si la aplicación compila, no hay fallos nuevos en las pruebas y la siguiente no depende de ella. Si no, para.
 
-**Al parar**, por límite, bloqueo o fin de la cola: comprueba que `git status --short` está vacío, actualiza la cola y la bitácora, y responde con lo terminado, lo que está en WIP, por dónde seguir y las comprobaciones manuales pendientes.
+**Al parar**, por límite, bloqueo o fin de la cola: comprueba que `git status --short` está vacío, actualiza la cola, la bitácora y la nota del equipo, y responde con lo terminado, lo que está en WIP, por dónde seguir y las comprobaciones manuales pendientes.
 
 **Al reanudar**, mira la cola, `git log` y `git status --short`. Si el último commit es WIP o hay cambios sin commit de la petición en curso, continúa desde ahí.
 
@@ -79,6 +79,7 @@ Cuando José Antonio te pida trabajar con la cola, lee `fuentes/proyectos/tenant
 - Guarda el informe en `fuentes/proyectos/tenantmanager/resultados/AAAA-MM-DD-P-NNN-tema.md` de la bóveda, según su `procedimiento-agentes.md`: rama y HEAD, archivos cambiados, pruebas con resultados, veredictos de cada revisión, modelos usados, limitaciones y pendientes. Separa lo que has comprobado de lo que comunican los agentes.
 - Actualiza el estado y el enlace al resultado en la petición, sin cambiar el encargo original.
 - Añade una entrada breve en la bitácora de proyectos del mes con lo hecho y las decisiones tomadas, enlazando el informe.
+- Actualiza la nota del equipo, `conocimiento/proyectos/tenantmanager/tenantmanager-equipo-agentes.md`: estado, resultado con enlace al informe y commit, comprobaciones y decisiones pendientes de José Antonio. Conserva el historial y marca como hechos los pendientes resueltos. En una cola, hazlo una vez, al parar.
 - Si el cambio afecta al servidor MCP, avisa de que las pruebas de `Bridge` y `LocalMcpHttpServer` están pendientes y debe ejecutarlas José Antonio con `dotnet test` en su terminal.
 - Responde en el chat con un párrafo: conclusión, estado, qué debe probar José Antonio y ruta del informe.
 

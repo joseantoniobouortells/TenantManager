@@ -27,6 +27,7 @@ COMMANDS = {
 VAULT_WRITABLE = (
     "fuentes/proyectos/tenantmanager/resultados",
     "fuentes/proyectos/tenantmanager/peticiones",
+    "fuentes/proyectos/tenantmanager/cola.md",
     "conocimiento/proyectos/tenantmanager",
     "conocimiento/proyectos/bitacora",
 )
