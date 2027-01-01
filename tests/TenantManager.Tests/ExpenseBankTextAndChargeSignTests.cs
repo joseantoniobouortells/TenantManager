@@ -245,7 +245,7 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
     public void A_negative_in_a_column_with_both_signs_is_refused_as_a_refund(
         string charge, string credit, bool sent, string negative)
     {
-        var content = ChargeFile(charge, credit, "300,00", "45,13", negative);
+        var content = ChargeFile(charge, credit, "300,00", "45,13", negative, "60,07");
 
         var alone = ProposeRows(content, sent, 1);
         var both = ProposeRows(content, sent, 0, 1);
@@ -265,7 +265,7 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
     [InlineData("Debit", "Credit", true)]
     public void A_positive_of_a_column_with_both_signs_is_accepted(string charge, string credit, bool sent)
     {
-        var result = ProposeRows(ChargeFile(charge, credit, "300,00", "45,13", "-15,20"), sent, 0);
+        var result = ProposeRows(ChargeFile(charge, credit, "300,00", "45,13", "-15,20", "60,07"), sent, 0);
 
         Assert.Equal(45.13m, Proposed(result).Total);
     }
@@ -359,7 +359,7 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
     [InlineData(true)]
     public void With_both_signs_in_each_column_an_empty_charge_cell_takes_the_amount_cell(bool sent)
     {
-        var content = ChargeAndAmountFile(("45,13", ""), ("-15,20", ""), ("", "-30,07"), ("", "12,50"));
+        var content = ChargeAndAmountFile(("45,13", ""), ("-15,20", ""), ("", "-30,07"), ("", "12,50"), ("60,07", ""));
         var mapping = ChargeAndAmount(sent);
 
         Assert.Equal(45.13m, Proposed(ProposeMapped(content, mapping, 0)).Total);
@@ -541,7 +541,9 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
     {
         var content = Encoding.UTF8.GetBytes(
             "Fecha;Concepto;Cargo;Abono\n02/12/2026;Movimiento Lira;-15,20;\n" +
-            $"03/12/2026;Movimiento Nimbo;{other};\n04/12/2026;Movimiento Orion;;300,00\n");
+            $"03/12/2026;Movimiento Nimbo;{other};\n04/12/2026;Movimiento Orion;;300,00\n" +
+            // A second positive keeps the positives as the majority; with two negatives there is no tie to break.
+            (other.StartsWith('-') ? string.Empty : "05/12/2026;Movimiento Vega;60,07;\n"));
         var mapping = new BankColumnMapping
         {
             OperationDateColumnIndex = 0,
@@ -604,5 +606,167 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
         var accepted = _f.ProposeStatement("a.csv", content,
             _f.Select(rows[0], acceptDuplicate: true), _f.Select(rows[1], acceptDuplicate: true));
         Assert.Equal(90.26m, Proposed(accepted).Total);
+    }
+
+    // ---- P-058: the majority sign of the whole file holds the charges ----
+
+    private static void AssertNotProposed(ExpenseRegistrationResult result)
+    {
+        Assert.False(result.Ok, ExpenseFixture.Describe(result));
+        Assert.Null(result.Status);
+    }
+
+    private static void AssertTie(ExpenseRegistrationResult result)
+    {
+        AssertNotProposed(result);
+        Assert.Contains("propose_single_expense",
+            string.Join("\n", result.RowIssues.Select(i => i.Message).Prepend(result.ErrorMessage)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void With_a_positive_majority_only_the_positives_are_admitted(bool sent)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00", "45,13", "-15,20", "60,07");
+
+        Assert.Equal(45.13m, Proposed(ProposeRows(content, sent, 0)).Total);
+        AssertRefused(Reasons.Refund, ProposeRows(content, sent, 1));
+        Assert.Equal(60.07m, Proposed(ProposeRows(content, sent, 2)).Total);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void With_a_negative_majority_only_the_negatives_are_admitted(bool sent)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00", "-45,13", "15,20", "-1.234,56");
+
+        AssertRefused(Reasons.Refund, ProposeRows(content, sent, 1));
+        Assert.Equal(1279.69m, Proposed(ProposeRows(content, sent, 0, 2)).Total);
+    }
+
+    [Theory]
+    [InlineData(false, "45,13", "-15,20")]
+    [InlineData(true, "45,13", "-15,20")]
+    [InlineData(false, "-45,13", "15,20")]
+    [InlineData(true, "-45,13", "15,20")]
+    public void With_a_tie_no_row_of_the_column_is_admitted(bool sent, string first, string second)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00", first, second);
+
+        AssertTie(ProposeRows(content, sent, 0));
+        AssertTie(ProposeRows(content, sent, 1));
+        AssertTie(ProposeRows(content, sent, 0, 1));
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "-")]
+    [InlineData(true, "-")]
+    public void A_column_with_one_sign_and_several_rows_admits_all_of_them(bool sent, string sign)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00", $"{sign}45,13", $"{sign}15,20", $"{sign}60,07");
+
+        Assert.Equal(120.40m, Proposed(ProposeRows(content, sent, 0, 1, 2)).Total);
+    }
+
+    [Theory]
+    [InlineData(false, "-45,13", "-60,07", "15,20", "0,00", "+0,00")]
+    [InlineData(true, "-45,13", "-60,07", "15,20", "0,00", "+0,00")]
+    [InlineData(false, "45,13", "60,07", "-15,20", "-0,00", "(0,00)")]
+    [InlineData(true, "45,13", "60,07", "-15,20", "-0,00", "(0,00)")]
+    public void Zeros_and_unreadable_cells_do_not_change_the_majority(
+        bool sent, string first, string second, string minority, string zero, string otherZero)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00",
+            first, second, minority, zero, zero, otherZero, "texto ficticio 9", "");
+
+        AssertRefused(Reasons.Refund, ProposeRows(content, sent, 2));
+        Assert.Equal(105.20m, Proposed(ProposeRows(content, sent, 0, 1)).Total);
+    }
+
+    [Theory]
+    [InlineData(false, "0,00")]
+    [InlineData(true, "0,00")]
+    [InlineData(false, "-0,00")]
+    [InlineData(true, "-0,00")]
+    public void Zeros_and_unreadable_cells_do_not_break_a_tie(bool sent, string zero)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00",
+            "45,13", "-15,20", zero, zero, zero, "texto ficticio 9", "");
+
+        AssertTie(ProposeRows(content, sent, 0));
+        AssertTie(ProposeRows(content, sent, 1));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_majority_counts_the_rows_of_the_file_that_are_not_selected(bool sent)
+    {
+        var content = ChargeFile("Cargo", "Abono", "300,00", "15,20", "-45,13", "-60,07", "-30,07");
+
+        AssertRefused(Reasons.Refund, ProposeRows(content, sent, 0));
+        // Rows 0 and 1 alone would be a tie, but the file has one positive and three negatives.
+        var issue = Assert.Single(ProposeRows(content, sent, 0, 1).RowIssues);
+        Assert.Equal((1, Reasons.Refund), (issue.RowNumber, issue.Code));
+        Assert.Equal(45.13m, Proposed(ProposeRows(content, sent, 1)).Total);
+    }
+
+    [Theory]
+    [InlineData("Cargo (EUR)")]
+    [InlineData("Débito")]
+    public void A_column_mapped_as_the_amount_with_a_negative_majority_admits_the_negatives(string header)
+    {
+        var content = AmountFile(header, "15,20", "-45,13", "-60,07", "0,00", "0,00", "texto ficticio", "");
+
+        // The positive is income for the sign of the mapping and a refund for the majority: no reason code is fixed.
+        AssertNotProposed(ProposeMapped(content, AsAmount(), 0));
+        Assert.Equal(45.13m, Proposed(ProposeMapped(content, AsAmount(), 1)).Total);
+        Assert.Equal(60.07m, Proposed(ProposeMapped(content, AsAmount(), 2)).Total);
+    }
+
+    [Theory]
+    [InlineData("Cargo (EUR)")]
+    [InlineData("Débito")]
+    public void A_column_mapped_as_the_amount_with_a_positive_majority_admits_no_row(string header)
+    {
+        var content = AmountFile(header, "45,13", "60,07", "-15,20");
+
+        AssertRefused(Reasons.Income, ProposeMapped(content, AsAmount(), 0));
+        AssertRefused(Reasons.Income, ProposeMapped(content, AsAmount(), 1));
+        AssertRefused(Reasons.Refund, ProposeMapped(content, AsAmount(), 2));
+    }
+
+    [Theory]
+    [InlineData("Cargo (EUR)")]
+    [InlineData("Débito")]
+    public void A_column_mapped_as_the_amount_with_a_tie_admits_no_row(string header)
+    {
+        var content = AmountFile(header, "45,13", "-15,20", "0,00", "texto ficticio");
+
+        AssertNotProposed(ProposeMapped(content, AsAmount(), 0));
+        AssertTie(ProposeMapped(content, AsAmount(), 1));
+    }
+
+    [Fact]
+    public void With_positive_charges_mapped_and_a_negative_majority_the_minority_positive_is_not_admitted()
+    {
+        var content = Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Cargo;Abono\n02/12/2026;Movimiento Lira;-15,20;\n03/12/2026;Movimiento Nimbo;-30,07;\n" +
+            "04/12/2026;Movimiento Orion;45,13;\n05/12/2026;Movimiento Vega;;300,00\n");
+        var mapping = new BankColumnMapping
+        {
+            OperationDateColumnIndex = 0,
+            ConceptColumnIndex = 1,
+            AmountColumnIndex = 2,
+            CreditColumnIndex = 3,
+            DebitIsNegative = false
+        };
+
+        for (int i = 0; i < 3; i++)
+            AssertNotProposed(ProposeMapped(content, mapping, i));
     }
 }
