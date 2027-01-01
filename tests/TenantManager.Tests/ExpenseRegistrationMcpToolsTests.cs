@@ -2073,7 +2073,10 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
 
         foreach (var chargeColumn in new[] { false, true })
         {
-            foreach (var batch in cells.Chunk(batchSize))
+            // A charge column with both signs refuses the negatives as refunds, so each sign goes in its own files.
+            var groups = chargeColumn ? cells.GroupBy(c => c.Negative).Select(g => g.ToList()) : [cells];
+
+            foreach (var batch in groups.SelectMany(g => g.Chunk(batchSize)))
             {
                 var lines = batch.Select((c, i) => $"02/12/2026;Cargo Lira {i};{c.Cell}" + (chargeColumn ? ";" : string.Empty));
                 var content = Utf8(lines.Prepend(chargeColumn ? "Fecha;Concepto;Cargo;Abono" : "Fecha;Concepto;Importe").ToArray());

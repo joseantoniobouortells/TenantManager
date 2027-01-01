@@ -34,6 +34,8 @@ internal sealed class ExpenseProposalBuilder
     // Whole words of a header normalized by BankColumnMappingDetector.
     private static readonly Regex BalanceHeaderRegex = new(
         @"\b(?:saldos?|balances?|disponibles?)\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex ChargeHeaderRegex = new(
+        $@"\b{ChargeWords}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex CreditHeaderRegex = new(
         $@"\b{CreditWords}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -103,6 +105,8 @@ internal sealed class ExpenseProposalBuilder
         if (mappingProblem != null)
             return Invalid(mappingProblem);
 
+        var mixedChargeColumns = FindMixedChargeColumns(preview.AppliedMapping!, preview.DetectedColumns, preview.Rows);
+
         var fileRows = new Dictionary<string, BankPreviewRow>(StringComparer.Ordinal);
         foreach (var fileRow in preview.Rows)
         {
@@ -132,7 +136,7 @@ internal sealed class ExpenseProposalBuilder
                 continue;
             }
 
-            var refusal = CheckStatementRow(fileRow, preview.AppliedMapping!);
+            var refusal = CheckStatementRow(fileRow, preview.AppliedMapping!, mixedChargeColumns);
             if (refusal != null)
             {
                 issues.Add(new(rowNumber, fingerprint, refusal.Value.Code, refusal.Value.Message));
@@ -144,9 +148,11 @@ internal sealed class ExpenseProposalBuilder
             fileRow = fileRow with { AbsoluteAmount = amount };
 
             var concept = string.IsNullOrWhiteSpace(selection.Concept) ? fileRow.ProposedConcept : selection.Concept;
+            // With another concept, the bank text stays in the notes: duplicates of the same row are found through it.
+            bool isConceptChanged = ExpenseText.SingleLine(concept) != ExpenseText.SingleLine(fileRow.ProposedConcept);
             var row = ValidateRow(
                 data, rowNumber, selection.CategoryId, selection.Year, selection.Month, concept,
-                amount, notes: null, selection.AcceptDuplicate, fileRow, issues);
+                amount, isConceptChanged ? ReadBankText(fileRow) : null, selection.AcceptDuplicate, fileRow, issues);
             if (row != null)
                 selected.Add((fileRow, row));
         }
@@ -329,15 +335,43 @@ internal sealed class ExpenseProposalBuilder
         if (!IsChargeAndCreditColumn(columns, mapping.AmountColumnIndex))
             return null;
 
-        bool hasNegative = rows.Any(r =>
-            BankImportPreviewService.TryParseDecimal(
-                r.RawCells.ElementAtOrDefault(mapping.AmountColumnIndex!.Value) ?? string.Empty, out var value, out _) &&
-            value < 0m);
-        return hasNegative
+        return rows.Any(r => ReadSignedCell(r, mapping.AmountColumnIndex) < 0m)
             ? null
             : $"The column with charges and credits (index {mapping.AmountColumnIndex}) has no negative amount in the file, " +
               "so it is not possible to know which amounts are charges.";
     }
+
+    /// <summary>
+    /// Mapped charge columns with positive and negative amounts in the file: the negative ones are refunds. If all have the
+    /// same sign, all are charges. A charge column can also be mapped as the amount.
+    /// </summary>
+    private static HashSet<int> FindMixedChargeColumns(
+        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows) =>
+        columns
+            .Where(c => IsChargeColumn(c) &&
+                (c.ColumnIndex == mapping.DebitColumnIndex || c.ColumnIndex == mapping.AmountColumnIndex))
+            .Select(c => c.ColumnIndex)
+            .Where(index => rows.Any(r => ReadSignedCell(r, index) > 0m) && rows.Any(r => ReadSignedCell(r, index) < 0m))
+            .ToHashSet();
+
+    /// <summary>
+    /// The detector only knows complete headers. "Cargo (EUR)" or "Débito" are unknown to it, but here they hold charges.
+    /// </summary>
+    private static bool IsChargeColumn(BankDetectedColumn column)
+    {
+        if (column.SuggestedRole != BankColumnRole.Unknown)
+            return column.SuggestedRole == BankColumnRole.Debit;
+
+        var header = ReadHeaderWords(column);
+        return ChargeHeaderRegex.IsMatch(header) && !CreditHeaderRegex.IsMatch(header) && !BalanceHeaderRegex.IsMatch(header);
+    }
+
+    /// <summary>Amount with the sign written in the cell, which the preview removes from a debit column. Null if unreadable.</summary>
+    private static decimal? ReadSignedCell(BankPreviewRow row, int? index) =>
+        index.HasValue && BankImportPreviewService.TryParseDecimal(
+            row.RawCells.ElementAtOrDefault(index.Value) ?? string.Empty, out var value, out _)
+            ? value
+            : null;
 
     private static bool IsChargeAndCreditColumn(IReadOnlyList<BankDetectedColumn> columns, int? index)
     {
@@ -369,7 +403,8 @@ internal sealed class ExpenseProposalBuilder
         CardHeaderRegex.Replace(
             BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\p{S}\s]", " ")), "card");
 
-    private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row, BankColumnMapping mapping)
+    private static (string Code, string Message)? CheckStatementRow(
+        BankPreviewRow row, BankColumnMapping mapping, IReadOnlySet<int> mixedChargeColumns)
     {
         // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
         // the file are checked, because the mapping may leave out the one that says what the movement is.
@@ -396,6 +431,17 @@ internal sealed class ExpenseProposalBuilder
             return (ExpenseReasonCodes.Refund, "Refunds and reversals cannot be registered as expenses.");
         if (row.SignedAmount > 0m)
             return (ExpenseReasonCodes.Income, "Income cannot be registered as an expense.");
+
+        // The preview takes a charge from the debit cell and, only if it is empty, from the amount cell.
+        var chargeColumn = string.IsNullOrWhiteSpace(row.RawCells.ElementAtOrDefault(mapping.DebitColumnIndex ?? -1))
+            ? mapping.AmountColumnIndex
+            : mapping.DebitColumnIndex;
+        if (row.SignedAmount < 0m && mixedChargeColumns.Contains(chargeColumn ?? -1) && ReadSignedCell(row, chargeColumn) < 0m)
+        {
+            return (ExpenseReasonCodes.Refund,
+                "The charge column has positive and negative amounts, so this negative amount is a refund and cannot be registered as an expense.");
+        }
+
         if (isUnknownCurrency)
             return (ExpenseReasonCodes.OtherCurrency, "The currency of the row is not recognised; only EUR can be registered.");
         if (foreignCurrency != null)
@@ -407,6 +453,16 @@ internal sealed class ExpenseProposalBuilder
 
         return StatementAmountReader.Check(row);
     }
+
+    /// <summary>
+    /// Concept, movement and notes of the file in one line, without repeated texts. The concept alone may be a generic
+    /// word, such as "Recibo", that cannot be compared.
+    /// </summary>
+    private static string ReadBankText(BankPreviewRow row) =>
+        string.Join(" | ", new[] { row.RawConcept, row.RawMovement, row.RawNotes }
+            .Select(text => ExpenseText.SingleLine(text))
+            .Where(text => text.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase));
 
     private static ExpenseProposalRow? ValidateRow(
         PropertyData data,
@@ -470,7 +526,7 @@ internal sealed class ExpenseProposalBuilder
         {
             MatchText = fileRow == null
                 ? $"{cleanConcept} {cleanNotes}"
-                : $"{cleanConcept} {fileRow.ProposedConcept} {fileRow.RawNotes}"
+                : $"{cleanConcept} {ReadBankText(fileRow)}"
         };
         return row with { Duplicates = GradeAgainstDatabase(data.Property.Id, row, data.Expenses) };
     }
