@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 using TenantManager.Core.Services.BankImport;
@@ -14,13 +13,7 @@ namespace TenantManager.Mcp;
 [McpServerToolType]
 public sealed class TenantManagerMcpTools
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = McpToolJson.Options;
 
     private readonly ReadOnlyDatabaseFactory _dbFactory;
 
@@ -370,39 +363,9 @@ public sealed class TenantManagerMcpTools
         if (propertyId <= 0)
             return SerializeError("invalid_property_id", "propertyId must be a positive integer.");
 
-        bool hasPath = !string.IsNullOrWhiteSpace(filePath);
-        bool hasBase64 = !string.IsNullOrWhiteSpace(fileContentBase64);
-
-        if (hasPath == hasBase64)
-        {
-            return SerializeError(
-                "invalid_file_input",
-                "Provide exactly one of 'filePath' OR 'fileContentBase64' (with 'fileName').");
-        }
-
-        var loadResult = hasPath
-            ? BankImportFileAccessGuard.LoadFromLocalPath(filePath!)
-            : BankImportFileAccessGuard.LoadFromBase64(fileName ?? string.Empty, fileContentBase64!);
-
-        if (!loadResult.Ok || loadResult.ContentBytes == null)
-        {
-            return SerializeError(
-                loadResult.ErrorCode ?? "file_load_failed",
-                loadResult.ErrorMessage ?? "Could not load bank statement file.");
-        }
-
-        BankColumnMapping? mappingOverride = null;
-        if (!string.IsNullOrWhiteSpace(mappingOverrideJson))
-        {
-            try
-            {
-                mappingOverride = JsonSerializer.Deserialize<BankColumnMapping>(mappingOverrideJson, JsonOptions);
-            }
-            catch (JsonException ex)
-            {
-                return SerializeError("invalid_mapping_override", $"Invalid mappingOverrideJson: {ex.Message}");
-            }
-        }
+        var (statement, statementError) = StatementToolInput.Load(filePath, fileContentBase64, fileName, mappingOverrideJson);
+        if (statement == null)
+            return statementError!;
 
         List<RowOperationalPeriodOverride>? rowPeriodOverrides = null;
         if (!string.IsNullOrWhiteSpace(rowPeriodOverridesJson))
@@ -422,7 +385,7 @@ public sealed class TenantManagerMcpTools
             PropertyId = propertyId,
             SheetName = sheetName,
             HeaderRowIndexOverride = headerRowIndex,
-            MappingOverride = mappingOverride,
+            MappingOverride = statement.MappingOverride,
             TargetOperationalYear = targetOperationalYear,
             TargetOperationalMonth = targetOperationalMonth,
             RowPeriodOverrides = rowPeriodOverrides,
@@ -433,8 +396,8 @@ public sealed class TenantManagerMcpTools
         using var scope = _dbFactory.OpenReadOnly();
         var preview = BankImportPreviewService.PreviewFromDb(
             scope.Context,
-            loadResult.FileName,
-            loadResult.ContentBytes,
+            statement.FileName,
+            statement.Content,
             options);
 
         return JsonSerializer.Serialize(preview, JsonOptions);
@@ -538,13 +501,5 @@ public sealed class TenantManagerMcpTools
         }
     }
 
-    private static string SerializeError(string errorCode, string message)
-    {
-        return JsonSerializer.Serialize(new
-        {
-            ok = false,
-            errorCode,
-            message
-        }, JsonOptions);
-    }
+    private static string SerializeError(string errorCode, string message) => McpToolJson.Error(errorCode, message);
 }

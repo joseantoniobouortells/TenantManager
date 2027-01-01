@@ -59,8 +59,17 @@ internal sealed class ExpenseProposalBuilder
             Array.Empty<ExpenseInvoice>(),
             BankColumnMappingStore.LoadAll(_mappingsFilePath));
 
+        // The message of a parse error is the text of an exception, so it is not returned.
         if (!preview.Ok)
-            return Invalid(preview.ErrorMessage ?? "The statement could not be read.");
+        {
+            return Invalid(preview.ErrorCode == "spreadsheet_parse_error" || preview.ErrorMessage == null
+                ? "The statement could not be read."
+                : preview.ErrorMessage);
+        }
+
+        var mappingProblem = CheckMapping(preview.AppliedMapping!, preview.DetectedColumns);
+        if (mappingProblem != null)
+            return Invalid(mappingProblem);
 
         var fileRows = new Dictionary<string, BankPreviewRow>(StringComparer.Ordinal);
         foreach (var fileRow in preview.Rows)
@@ -219,12 +228,59 @@ internal sealed class ExpenseProposalBuilder
         }
     }
 
+    /// <summary>
+    /// A mapping sent or saved by the client may complete what the headers do not say, but not contradict them:
+    /// income, balances or other currencies could become expenses in EUR. The automatic mapping always passes.
+    /// </summary>
+    private static string? CheckMapping(BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns)
+    {
+        var detected = BankColumnMappingDetector.BuildHeuristicMapping(columns, new List<string>());
+        var amountRole = RoleOf(mapping.AmountColumnIndex);
+        var debitRole = RoleOf(mapping.DebitColumnIndex);
+
+        if (detected.CurrencyColumnIndex.HasValue && mapping.CurrencyColumnIndex != detected.CurrencyColumnIndex)
+            return $"The column mapping must use the currency column of the file (index {detected.CurrencyColumnIndex}).";
+        if (amountRole == BankColumnRole.Balance || debitRole == BankColumnRole.Balance)
+            return "The column mapping uses the balance column as the amount.";
+        if (amountRole == BankColumnRole.Credit || debitRole == BankColumnRole.Credit)
+            return "The column mapping uses the credit column as the charge.";
+
+        // A debit column ignores the sign, so income in a signed amount column would become a charge.
+        if (debitRole == BankColumnRole.Amount)
+            return "The column mapping uses the signed amount column as the debit column; map it as the amount.";
+        if (mapping.DebitColumnIndex.HasValue && debitRole != BankColumnRole.Debit)
+        {
+            return $"The column mapped as debit (index {mapping.DebitColumnIndex}) is not recognised as a debit column by its header, " +
+                "so it is not possible to know whether it contains income.";
+        }
+
+        // The sign only matters for an amount column. Without one, the detector deduces positive charges from separate
+        // debit and credit columns, which says something about the debit column but not about any other.
+        bool chargesArePositive = !detected.DebitIsNegative && amountRole == BankColumnRole.Debit;
+        if (mapping.AmountColumnIndex.HasValue && mapping.DebitIsNegative == chargesArePositive)
+        {
+            return chargesArePositive
+                ? "The column mapping reads the sign the wrong way: the charges of this column are positive."
+                : "The column mapping reads the sign the wrong way: charges must be negative in the amount column.";
+        }
+
+        return null;
+
+        BankColumnRole RoleOf(int? index) =>
+            columns.FirstOrDefault(c => c.ColumnIndex == index)?.SuggestedRole ?? BankColumnRole.Unknown;
+    }
+
     private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row)
     {
-        // The preview leaves a row without date as ambiguous before looking at its text, so the text is checked here.
-        var classification = row.Classification == BankMovementClassification.Ambiguous
-            ? BankImportPreviewService.ClassifyByKeywords($"{row.RawConcept} {row.RawMovement} {row.RawNotes}") ?? row.Classification
-            : row.Classification;
+        // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
+        // the file are checked, because the mapping may leave out the one that says what the movement is.
+        var classification =
+            BankImportPreviewService.ClassifyByKeywords($"{row.RawConcept} {row.RawMovement} {row.RawNotes}") ??
+            BankImportPreviewService.ClassifyByKeywords(string.Join(" ", row.RawCells.Where(c => !string.IsNullOrWhiteSpace(c)))) ??
+            row.Classification;
+        var foreignCurrency = row.IsNonEur
+            ? row.Currency
+            : row.RawCells.Select(BankImportPreviewService.FindForeignCurrency).FirstOrDefault(c => c != null);
 
         if (classification == BankMovementClassification.InternalTransfer)
             return (ExpenseReasonCodes.InternalTransfer, "Internal transfers cannot be registered as expenses.");
@@ -232,8 +288,8 @@ internal sealed class ExpenseProposalBuilder
             return (ExpenseReasonCodes.Refund, "Refunds and reversals cannot be registered as expenses.");
         if (row.SignedAmount > 0m)
             return (ExpenseReasonCodes.Income, "Income cannot be registered as an expense.");
-        if (row.IsNonEur)
-            return (ExpenseReasonCodes.OtherCurrency, $"The movement is in {row.Currency}; only EUR can be registered.");
+        if (foreignCurrency != null)
+            return (ExpenseReasonCodes.OtherCurrency, $"The row of the file has the currency {foreignCurrency}; only EUR can be registered.");
         if (row.SignedAmount is null or 0m)
             return (ExpenseReasonCodes.InvalidAmount, "The file has no valid amount other than zero for this row.");
         if (classification is not (BankMovementClassification.CandidateExpense or BankMovementClassification.Ambiguous))
@@ -276,8 +332,8 @@ internal sealed class ExpenseProposalBuilder
                 Refuse(ExpenseReasonCodes.InvalidMonth, "month must be between 1 and 12.");
         }
 
-        var trimmedConcept = concept?.Trim() ?? string.Empty;
-        if (trimmedConcept.Length is 0 or > MaxConceptLength)
+        var cleanConcept = ExpenseText.SingleLine(concept);
+        if (cleanConcept.Length is 0 or > MaxConceptLength)
             Refuse(ExpenseReasonCodes.InvalidConcept, $"concept must have between 1 and {MaxConceptLength} characters.");
 
         if (amount <= 0m || decimal.Round(amount, 2) != amount)
@@ -286,16 +342,16 @@ internal sealed class ExpenseProposalBuilder
         if (issues.Count > issuesBefore)
             return null;
 
-        var trimmedNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        var cleanNotes = ExpenseText.SingleLine(notes) is { Length: > 0 } text ? text : null;
         var row = new ExpenseProposalRow(
             rowNumber,
             category!.Id,
             category.Name,
             year!.Value,
             month!.Value,
-            trimmedConcept,
+            cleanConcept,
             decimal.Round(amount, 2),
-            trimmedNotes,
+            cleanNotes,
             acceptDuplicate,
             fileRow?.RowFingerprint,
             fileRow?.SourceRowIndex,
@@ -303,8 +359,8 @@ internal sealed class ExpenseProposalBuilder
             fileRow?.PotentialReversalPairs.Select(p => p.Reason).ToArray() ?? Array.Empty<string>())
         {
             MatchText = fileRow == null
-                ? $"{trimmedConcept} {trimmedNotes}"
-                : $"{trimmedConcept} {fileRow.ProposedConcept} {fileRow.RawNotes}"
+                ? $"{cleanConcept} {cleanNotes}"
+                : $"{cleanConcept} {fileRow.ProposedConcept} {fileRow.RawNotes}"
         };
         return row with { Duplicates = GradeAgainstDatabase(data.Property.Id, row, data.Expenses) };
     }

@@ -109,6 +109,18 @@ public static class BankImportPreviewService
         @"(EUR|USD|GBP|CHF|€|\$|£)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex CurrencyWordRegex = new(@"\p{L}*\p{Sc}|\p{L}+", RegexOptions.Compiled);
+
+    // ISO 4217 codes in use, without EUR.
+    private static readonly HashSet<string> ForeignCurrencyCodes = new((
+        "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF " +
+        "CHF CLP CNH CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD " +
+        "HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD " +
+        "MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN " +
+        "PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY " +
+        "TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG").Split(' '),
+        StringComparer.Ordinal);
+
     public static BankImportPreviewResult PreviewFromDb(
         AppDbContext db,
         string fileName,
@@ -443,7 +455,10 @@ public static class BankImportPreviewService
                 ReviewReasons: reviewReasons,
                 ProbableDuplicates: duplicates,
                 PotentialReversalPairs: Array.Empty<BankReversalPairMatch>(),
-                RawAmount: GetRawAmount(gridRow, mapping)));
+                RawAmount: GetRawAmount(gridRow, mapping))
+            {
+                RawCells = gridRow.Cells
+            });
             parsedPrimaryDates.Add(primaryDate);
         }
 
@@ -892,6 +907,28 @@ public static class BankImportPreviewService
             "£" => "GBP",
             var code => code
         };
+    }
+
+    /// <summary>
+    /// Returns the currency other than EUR of a cell that contains only a currency, or an amount with its currency.
+    /// Otherwise null: a currency code inside a longer text does not count.
+    /// </summary>
+    internal static string? FindForeignCurrency(string cell)
+    {
+        string? foreign = null;
+        foreach (Match match in CurrencyWordRegex.Matches(cell))
+        {
+            // "US$" and "R$" count by their symbol.
+            var word = match.Value;
+            bool isSymbol = char.GetUnicodeCategory(word[^1]) == UnicodeCategory.CurrencySymbol;
+            var currency = NormalizeCurrency(isSymbol ? word[^1..] : word, null);
+            if (currency == "EUR")
+                continue;
+            if (!isSymbol && !ForeignCurrencyCodes.Contains(currency))
+                return null;
+            foreign ??= currency;
+        }
+        return foreign;
     }
 
     private static BankMovementClassification ClassifyMovement(

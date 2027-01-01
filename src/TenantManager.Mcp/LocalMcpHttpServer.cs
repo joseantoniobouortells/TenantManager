@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
+using TenantManager.Core.Services.ExpenseRegistration;
 
 namespace TenantManager.Mcp;
 
@@ -67,10 +68,15 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             .TrimEnd('=');
     }
 
+    /// <param name="expenseProposals">
+    /// Coordinator of the application that owns the writable database. Without it, the expense registration tools
+    /// return write_unavailable. It must be passed again on every start.
+    /// </param>
     public async Task<bool> StartAsync(
         string databasePath,
         int port = DefaultPort,
         string? explicitAccessToken = null,
+        IExpenseProposalCoordinator? expenseProposals = null,
         CancellationToken cancellationToken = default)
     {
         if (_isShuttingDown || cancellationToken.IsCancellationRequested)
@@ -164,6 +170,8 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             });
 
             builder.Services.AddSingleton(dbFactory);
+            if (expenseProposals != null)
+                builder.Services.AddSingleton(expenseProposals);
             builder.Services
                 .AddMcpServer(options =>
                 {

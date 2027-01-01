@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using TenantManager.Core.Services.BankImport;
 using TenantManager.Core.Services.ExpenseRegistration;
@@ -40,7 +39,7 @@ public sealed class ExpenseConfirmationViewModel : ViewModelBase
         _expensesChanged = expensesChanged;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
-        PropertyName = PlainText.SingleLine(proposal.PropertyName, 200);
+        PropertyName = ExpenseText.SingleLine(proposal.PropertyName, 200);
         Rows = proposal.Rows.Select(r => new ExpenseConfirmationRow(r)).ToList();
         TotalText = PlainText.Euros(proposal.Total);
 
@@ -274,11 +273,11 @@ public sealed class ExpenseConfirmationRow : ViewModelBase
     public ExpenseConfirmationRow(ExpenseProposalRow row)
     {
         RowNumber = row.RowNumber;
-        CategoryName = PlainText.SingleLine(row.CategoryName, 100);
+        CategoryName = ExpenseText.SingleLine(row.CategoryName, 100);
         PeriodText = PlainText.Period(row.Year, row.Month);
-        // The concept has at most 200 characters, so it is always shown whole.
-        Concept = PlainText.SingleLine(row.Concept, int.MaxValue);
-        Notes = PlainText.SingleLine(row.Notes, 300);
+        // The concept and the notes are saved, so they are always shown whole.
+        Concept = ExpenseText.SingleLine(row.Concept);
+        Notes = ExpenseText.SingleLine(row.Notes);
         AmountText = PlainText.Euros(row.Amount);
         Duplicates = row.Duplicates
             .OrderBy(d => d.MatchStrength)
@@ -319,7 +318,7 @@ public sealed class ExpenseConfirmationDuplicate
         };
 
         var period = match is { MatchedYear: { } year, MatchedMonth: { } month } ? PlainText.Period(year, month) + " · " : string.Empty;
-        Detail = $"{period}{PlainText.Euros(match.MatchedAmount)} · {PlainText.SingleLine(match.MatchedConcept, 200)}";
+        Detail = $"{period}{PlainText.Euros(match.MatchedAmount)} · {ExpenseText.SingleLine(match.MatchedConcept, 200)}";
     }
 
     /// <summary>False when only the amount matches.</summary>
@@ -330,41 +329,10 @@ public sealed class ExpenseConfirmationDuplicate
     public string Detail { get; }
 }
 
-/// <summary>Prepares values for the window. Concepts and notes come from outside the application.</summary>
+/// <summary>Prepares values for the window. Texts are cleaned with <see cref="ExpenseText"/>.</summary>
 internal static class PlainText
 {
     public static string Period(int year, int month) => string.Create(CultureInfo.InvariantCulture, $"{month:00}/{year}");
 
     public static string Euros(decimal amount) => amount.ToString("N2", CultureInfo.CurrentCulture) + " €";
-
-    /// <summary>
-    /// One line without control characters or invisible marks, some of which change the order in which text is read.
-    /// </summary>
-    public static string SingleLine(string? text, int maxLength)
-    {
-        var result = new StringBuilder();
-        int length = 0;
-        bool pendingSpace = false;
-        foreach (var rune in (text ?? string.Empty).EnumerateRunes())
-        {
-            if (Rune.IsWhiteSpace(rune) || Rune.IsControl(rune))
-            {
-                pendingSpace = length > 0;
-                continue;
-            }
-            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format)
-                continue;
-            if (length >= maxLength)
-                return result.Append('…').ToString();
-            if (pendingSpace)
-            {
-                result.Append(' ');
-                length++;
-                pendingSpace = false;
-            }
-            result.Append(rune.ToString());
-            length++;
-        }
-        return result.ToString();
-    }
 }

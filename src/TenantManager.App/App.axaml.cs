@@ -71,7 +71,7 @@ public partial class App : Application
                 ? explicitToken.Trim()
                 : McpTokenStore.GetOrCreateToken();
             var startupToken = _appShutdownCts.Token;
-            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, startupToken), startupToken);
+            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, ExpenseProposals, startupToken), startupToken);
         }
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) => WaitForMcpShutdownBounded();

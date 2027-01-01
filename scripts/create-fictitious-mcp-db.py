@@ -13,6 +13,27 @@ import sqlite3
 import sys
 
 
+# Migrations whose result is already in the schema below. TenantManager.App migrates the database when it starts:
+# without this list it would try to create the tables again and fail. Newer migrations are applied by the application.
+INCLUDED_MIGRATIONS = (
+    "20260624184441_InitialCreate",
+    "20260624185247_AddMultiProperty",
+    "20260624185920_AddPropertyAddressFields",
+    "20260624191312_UpdateFinancialModel",
+    "20260625041419_AddExpenseInvoiceFileSupport",
+    "20260626053308_MoveRoomAndDepositToContract",
+    "20260628164516_AddPaymentDayToContract",
+    "20260630090400_AddIsChargeableToExpense",
+    "20260630095231_RemoveTenantIsActive",
+    "20260701070615_RemovePendingPayments",
+    "20260706174934_AddExpenseCategories",
+    "20260706175436_FixExpenseConceptAndCategory",
+    "20260803042203_AddVariableExpensePercentage",
+    "20260806044138_AddContractExpenseOverrides",
+    "20260807044726_AddGarageSpots",
+)
+
+
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -146,11 +167,19 @@ def create_fictitious_db(db_path: str, force: bool) -> None:
         Month INTEGER NOT NULL,
         Amount TEXT NOT NULL,
         Concept TEXT NOT NULL DEFAULT '',
-        FilePath TEXT NOT NULL DEFAULT '',
+        FilePath TEXT NULL,
         FileContent BLOB NULL,
         Notes TEXT NULL
     );
+
+    CREATE TABLE __EFMigrationsHistory (
+        MigrationId TEXT NOT NULL CONSTRAINT PK___EFMigrationsHistory PRIMARY KEY,
+        ProductVersion TEXT NOT NULL
+    );
     """)
+    cur.executemany(
+        "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES (?, '10.0.9')",
+        [(migration,) for migration in INCLUDED_MIGRATIONS])
 
     # Seed strictly fictitious data
     cur.execute("INSERT INTO Properties (Id, Name, Notes, IsActive) VALUES (1, 'Demo Property A', 'Fictitious', 1)")

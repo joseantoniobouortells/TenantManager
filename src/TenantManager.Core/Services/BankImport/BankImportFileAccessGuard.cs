@@ -93,9 +93,9 @@ public static class BankImportFileAccessGuard
         {
             fullPath = Path.GetFullPath(trimmed);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return Fail("invalid_file_path", $"Could not resolve filePath: {ex.Message}");
+            return Fail("invalid_file_path", "filePath could not be resolved. Check that it is a valid absolute path.");
         }
 
         var ext = Path.GetExtension(fullPath);
@@ -139,9 +139,9 @@ public static class BankImportFileAccessGuard
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return Fail("file_access_denied", $"Could not verify file target: {ex.Message}");
+            return Fail("file_access_denied", "The real location of the bank statement file could not be verified. If it is a symbolic link, use the original file.");
         }
 
         if (IsBlockedSensitivePath(effectivePath))
@@ -178,9 +178,9 @@ public static class BankImportFileAccessGuard
                 "os_permission_denied",
                 "Operating system denied permission to inspect this bank statement file (on macOS, check System Settings -> Privacy & Security -> Files and Folders, or pass the file via fileContentBase64 + fileName).");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return Fail("file_access_denied", $"Could not inspect bank statement file: {ex.Message}");
+            return Fail("file_access_denied", "The bank statement file could not be inspected. Check that it still exists and is accessible.");
         }
 
         try
@@ -194,9 +194,9 @@ public static class BankImportFileAccessGuard
                 "os_permission_denied",
                 "Operating system denied permission to read this bank statement file (on macOS, check System Settings -> Privacy & Security -> Files and Folders, or pass the file via fileContentBase64 + fileName).");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return Fail("file_read_error", $"Could not read bank statement file: {ex.Message}");
+            return Fail("file_read_error", "The bank statement file could not be read. Check that it still exists and is not open in another program.");
         }
     }
 

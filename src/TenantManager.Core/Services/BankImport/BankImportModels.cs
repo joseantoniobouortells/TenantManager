@@ -182,7 +182,11 @@ public sealed record BankPreviewRow(
     IReadOnlyList<BankDuplicateMatch> ProbableDuplicates,
     IReadOnlyList<BankReversalPairMatch> PotentialReversalPairs,
     // Amount cell as written in the file, used to check its format. Not part of the preview output.
-    [property: JsonIgnore] string RawAmount = "");
+    [property: JsonIgnore] string RawAmount = "")
+{
+    /// <summary>All the cells of the row as written in the file, mapped or not. Not part of the preview output.</summary>
+    internal IReadOnlyList<string> RawCells { get; init; } = Array.Empty<string>();
+}
 
 public sealed record BankImportPreviewSummary(
     int TotalDataRows,

@@ -225,7 +225,7 @@ public class SettingsViewModel : ViewModelBase
         if (IsMcpEnabled)
         {
             var token = TenantManager.Mcp.McpTokenStore.GetOrCreateToken();
-            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, token);
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, token, App.ExpenseProposals);
         }
         else
         {
@@ -238,7 +238,7 @@ public class SettingsViewModel : ViewModelBase
         var newToken = TenantManager.Mcp.McpTokenStore.RotateToken();
         if (IsMcpEnabled)
         {
-            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, newToken);
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, newToken, App.ExpenseProposals);
         }
         else
         {
