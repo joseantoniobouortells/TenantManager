@@ -43,7 +43,7 @@ public sealed class ExpenseAuditLog
         return Path.Combine(directory, FileName);
     }
 
-    internal void WriteStarted(DateTimeOffset now, ExpenseProposal proposal) => Append(new
+    internal void WriteStarted(DateTimeOffset now, ExpenseProposal proposal) => Append(_path, new
     {
         timeUtc = now.UtcDateTime,
         entry = "started",
@@ -56,7 +56,7 @@ public sealed class ExpenseAuditLog
     internal void WriteFinished(DateTimeOffset now, ExpenseProposal proposal, ExpenseCommitOutcome outcome)
     {
         int[] expenseIds = outcome.Rows.Where(r => r.ExpenseInvoiceId.HasValue).Select(r => r.ExpenseInvoiceId!.Value).ToArray();
-        Append(new
+        Append(_path, new
         {
             timeUtc = now.UtcDateTime,
             entry = "finished",
@@ -70,9 +70,10 @@ public sealed class ExpenseAuditLog
         });
     }
 
-    private void Append<T>(T entry)
+    /// <summary>Shared with the audit of payments, which has its own file.</summary>
+    internal static void Append<T>(string path, T entry)
     {
-        var directory = Path.GetDirectoryName(_path);
+        var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
 
@@ -85,7 +86,7 @@ public sealed class ExpenseAuditLog
         if (!OperatingSystem.IsWindows())
             options.UnixCreateMode = OwnerOnly;
 
-        using var stream = new FileStream(_path, options);
+        using var stream = new FileStream(path, options);
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(stream.SafeFileHandle, OwnerOnly);
 

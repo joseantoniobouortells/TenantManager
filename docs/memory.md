@@ -130,6 +130,16 @@ Especificación: `bank-statement-import-preview`.
 
 Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`.
 
+## Registro de cobros por MCP
+
+- **Aún no está conectado:** solo existe el núcleo (`Core/Services/PaymentRegistration`), sin herramientas MCP, ajustes ni ventana. Sigue el esquema de los gastos, con permiso (`PaymentRegistrationOptions`) y archivo de auditoría propios. Un cliente MCP solo debe recibir `Proposals`.
+- **Pendiente del mes:** esperado menos crédito de meses anteriores menos cobrado antes, nunca negativo. La deuda de otros meses no lo aumenta: pagarla aquí es un exceso y exige `AllowExcess`. Si el cobro cubre lo pendiente, el mes queda `Paid`; si no, `Partial`.
+- **Registro existente:** uno parcial conserva sus importes esperados, aunque lo cobrado sea 0. Uno pendiente o atrasado de versiones antiguas los recalcula. `PaymentStatus` ya no nombra esos valores ni el de exento (0, 3 y 4), pero pueden seguir en la base. Siempre hace falta un contrato que cubra el mes.
+- **Un pago por inquilino y mes en todas las viviendas:** lo impone el índice único. Por eso se rechaza si el de ese mes está en otra vivienda.
+- **Cobertura parcial de M-1:** se rechaza y se remite a la aplicación, salvo que el registro conserve sus importes.
+- **Al aceptar** se repite la misma evaluación (`PaymentProposalBuilder.Evaluate`) dentro de la transacción y se compara entera con lo mostrado. Un cambio en los contratos que cubren el mes es conflicto aunque la cuota no varíe. Lo que se añada a `PaymentProposalDetails` entra solo en la huella y en la comparación.
+- **Commit con error:** si el registro no está ni como antes ni como debía quedar, el resultado es `uncertain`.
+
 ## Ajustes y pruebas
 
 - `SaveCurrentSettings` crea un `AppSettings` nuevo. Todo ajuste nuevo debe añadirse ahí o se pierde.
