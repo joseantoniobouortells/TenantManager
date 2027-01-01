@@ -63,6 +63,38 @@ public static class ChargeExplanationRequestResolver
     private const string SameMonthPattern = @"\b(?:(?:ese|aquel|mismo) mes|(?:that|same) month)\b";
     private const string OtherMonthPattern = @"\b(?:mes|meses|months?)\b";
 
+    // "la cuota anterior", "the next charge", "la anterior de Marco", "Marco's next" (with the name masked),
+    // but not "el inquilino anterior" nor "la próxima vez"
+    private const string PreviousWords = "(?:anterior|previ[oa]|previous)";
+    private const string NextWords = "(?:siguiente|proxim[oa]|next|following)";
+    private const string ChargeBefore = @"\b(?:cuota|mensualidad) ";
+    private const string ChargeAfter = @" (?:cuota|mensualidad|charge|one)\b";
+    private const string UnstatedChargeBefore = @"(?:\b(?:la|the)|•(?:'s)?) ";
+    private const string AdjacentWords = "(?:" + PreviousWords + "|" + NextWords + ")";
+    private const string UnstatedChargeAfter =
+        "(?= (?:" + ChargeExplanationNameReader.WordsAfterUnstatedCharge + @")\b| *(?:[^\w ]|$))";
+
+    // "¿Y la de Marco como la anterior?" only compares
+    private const string NotCompared =
+        @"(?<!\b(?:como|igual (?:que|al?)|like|same as) (?:(?:en|in) )?(?:(?:la|el|the) )?(?:(?:cuota|mensualidad) )?)";
+    private const string PreviousChargePattern =
+        NotCompared + "(?:" + ChargeBefore + PreviousWords + @"\b|\b" + PreviousWords + ChargeAfter
+        + "|" + UnstatedChargeBefore + PreviousWords + UnstatedChargeAfter + ")";
+    private const string NextChargePattern =
+        NotCompared + "(?:" + ChargeBefore + NextWords + @"\b|\b" + NextWords + ChargeAfter
+        + "|" + UnstatedChargeBefore + NextWords + UnstatedChargeAfter + ")";
+
+    // "¿Y el inquilino anterior?" asks for a person, but "¿Y la del inquilino anterior?" asks for a charge.
+    // "¿Y la próxima vez?" is not about a charge either.
+    private const string AdjacentTenantPattern =
+        @"\b(?:inquilin[oa] " + AdjacentWords + "|" + AdjacentWords + @" (?:inquilin[oa]|tenant))\b";
+    private const string AdjacentOtherTopicPattern =
+        AdjacentTenantPattern + @"(?:\W+(?:" + ChargeExplanationNameReader.WordsAfterUnstatedCharge + @")\b)*\W*$"
+        + @"|\b" + AdjacentWords + @" (?:vez|time)\b";
+
+    // "¿Y el anterior?": it is not clear what it refers to. A year or a comparison is clear.
+    private const string UnclearAdjacentPattern = NotCompared + @"(?<!\bano )\b" + AdjacentWords + @"\b(?! (?:ano|year)\b)";
+
     private const string YearsAgoPattern = @"\bhace " + NumberPattern + @" anos?\b|\b" + NumberPattern + @" years? ago\b";
     private const string RelativePeriodPattern =
         @"\b(?:antepasado|before last|mes (?:anterior|previo|siguiente|\d{1,2})|(?:previous|following) month"
@@ -95,8 +127,9 @@ public static class ChargeExplanationRequestResolver
         @"\b(?:donde|cuando|where|when|habitacion(?:es)?|cuartos?|rooms?|contratos?|contracts?|comunidad|la luz|"
         + ChargeExplanationNameReader.OtherTopicWords + @")\b";
 
-    // "¿Y por qué?" is not a follow-up by its wording, but it is not about another topic either
-    private const string WhyPattern = @"\b(?:porque|por que|why)\b";
+    // "¿Y por qué?" is not a follow-up by its wording, but it is not about another topic either.
+    // "¿Y la anterior por qué conceptos sale?" asks for the breakdown, not for the reason.
+    private const string WhyPattern = @"\b(?:porque|por que(?! conceptos?\b)|why)\b";
 
     // Nouns of other queries. They do not matter in a connected question about the charge ("¿Y el total de la cuota?").
     private const string OtherSubjectPattern =
@@ -222,6 +255,7 @@ public static class ChargeExplanationRequestResolver
         if (AsksToExplain(msg) && Regex.IsMatch(msg, TheOneOfPattern)) return true;
 
         isConnected |= Regex.IsMatch(msg, WhatAboutPattern);
+        if (isConnected && Regex.IsMatch(msg, PreviousChargePattern + "|" + NextChargePattern)) return true;
         bool asksToShow = Regex.IsMatch(msg, ShowPattern);
 
         // "And Marco's?" and "And Marco's November charge?", but not "And Marco's phone number?"
@@ -369,6 +403,7 @@ public static class ChargeExplanationRequestResolver
         Regex.IsMatch(msg, OtherQuestionPattern)
         || (Regex.IsMatch(msg, OtherSubjectPattern)
             && !(Regex.IsMatch(msg, ConnectorPattern) && Regex.IsMatch(msg, ChargePattern)))
+        || (Regex.IsMatch(msg, AdjacentOtherTopicPattern) && !Regex.IsMatch(msg, ChargePattern + "|" + TheOneOfPattern))
         || StatesOnlyAYear(msg);
 
     /// <summary>A year alone does not ask for another charge ("And in 2026?").</summary>
@@ -487,15 +522,27 @@ public static class ChargeExplanationRequestResolver
 
             if (isFollowUp)
             {
-                clarification = isSpanish
-                    ? "¿De qué mes quieres que explique la cuota?"
-                    : "Which month's charge do you want me to explain?";
+                clarification = AskForMonth(isSpanish);
                 return null;
             }
         }
 
-        // Follow-ups without a month ("¿Y la de Marco?") keep the explained one. Any other question means the current one.
-        if (isFollowUp) return (statedYear ?? reference.Year, reference.Month);
+        // Follow-ups without a month ("¿Y la de Marco?") keep the explained one, or the one next to it ("¿Y la cuota
+        // anterior?") unless that contradicts the stated year. Any other question means the current one.
+        if (isFollowUp)
+        {
+            int offset = Regex.IsMatch(text, PreviousChargePattern) ? -1 : Regex.IsMatch(text, NextChargePattern) ? 1 : 0;
+            if (offset == 0 && Regex.IsMatch(text, UnclearAdjacentPattern) && !Regex.IsMatch(text, AdjacentTenantPattern))
+            {
+                clarification = AskForMonth(isSpanish);
+                return null;
+            }
+
+            var adjacent = reference.AddMonths(offset);
+            return statedYear == null || statedYear == adjacent.Year
+                ? (adjacent.Year, adjacent.Month)
+                : (statedYear.Value, reference.Month);
+        }
 
         if (statedYear.HasValue && statedYear != now.Year)
         {
@@ -507,6 +554,10 @@ public static class ChargeExplanationRequestResolver
 
         return (now.Year, now.Month);
     }
+
+    private static string AskForMonth(bool isSpanish) => isSpanish
+        ? "¿De qué mes quieres que explique la cuota?"
+        : "Which month's charge do you want me to explain?";
 
     /// <summary>Year of the latest occurrence of the month, up to the next calendar month.</summary>
     private static int LatestYear(int month, DateTime today)

@@ -70,20 +70,30 @@ internal static class ChargeExplanationNameReader
         + @"|informes?|reportes?|beneficios?|balance|graficos?|saldo|renta|alquiler|fianza|agua|gas|electricidad|internet|limpieza"
         + @"|income|expenses?|paid|pay|pays|payments?|collected|owes?|owed|invoices?|reports?|profit|rent|deposit|water|electricity";
 
+    private const string ExplanationWords =
+        @"de|del|la|las|los|el|y|e|explic\w*|expliq\w*|explain\w*|explanation|desglos\w*|breakdown|calcul\w*|recalcul\w*|detall\w*";
+
     // Never a person, not even with a capital letter ("la Cuota de Marco")
     private const string SubjectWordPattern =
-        @"^(?:de|del|la|las|los|el|y|e|explic\w*|expliq\w*|explain\w*|explanation|desglos\w*|breakdown|calcul\w*|recalcul\w*|detall\w*"
+        "^(?:" + ExplanationWords
         + @"|cuotas?|mensualidad(?:es)?|charges?|inquilin[oa]|tenant|persona|" + OtherTopicWords + @")$";
 
     // Some of these words are also names ("Can", "Bien"): with a capital letter in the middle of a sentence they are read as such
-    private const string FillerWordPattern =
-        @"^(?:o|lo|le|me|te|se|nos|mi|sus?|suy[oa]s?|al|en|para|por|con|sin|que|tal|como|cual|ahora|tambien|solo|pero|favor|porfa|entonces|luego"
+    private const string FillerWords =
+        @"a|o|lo|le|me|te|se|nos|mi|sus?|suy[oa]s?|al|en|para|por|con|sin|que|tal|como|cual|ahora|tambien|solo|pero|favor|porfa|entonces|luego"
         + @"|porque|cuando|donde|dime|dame|di|ver|quiero|quisiera|necesito|puedes|podrias|sabes|saber|muestr[ae]|muestr[ae]me|mostrar|mostrarme|ensena|ensename|ensenar|ensenarme|ha|han|he|sale"
-        + @"|es|era|fue|tiene|tenia|tuvo|tendra|correspond\w*|mensual|total|complet[oa]|forma|manera|modo|datos|actuales|vez|nuevo|mas|paso|(?!clemente)\w+mente"
+        + @"|es|era|fue|tiene|tenia|tuvo|tendra|correspond\w*|mensual|complet[oa]|actuales|nuevo|mas|(?!clemente)\w+mente"
         + @"|vale|ok|okay|gracias|bien|hola"
-        + @"|and|or|the|of|for|from|by|in|on|to|is|was|what|how|why|when|where|then|about|now|also|please|can|could|would|may|you|i|we|they|my|it|its|monthly|full|details?|detailed"
-        + @"|are|were|been|exactly|show|tell|give|see|want|like|do|does|did|has|had|have|break|down|data|rules|with|again|more|step|i'\w+|\w+n't"
-        + @"|thanks|thank|hi|hello)$";
+        + @"|and|or|the|of|for|from|by|in|on|to|is|was|what|how|why|when|where|then|about|now|also|please|can|could|would|may|you|i|we|they|my|it|its|monthly|full|detailed"
+        + @"|are|were|been|exactly|show|tell|give|see|want|like|do|does|did|has|had|have|break|down|with|again|more|i'\w+|\w+n't"
+        + @"|desde|hasta|segun|sobre|si|no|ya|salio|igual"
+        + @"|too|as|at|but|which|without"
+        + @"|thanks|thank|hi|hello";
+    private const string FillerNouns = "total|forma|manera|modo|datos|vez|paso|conceptos?|concepts?|details?|data|rules|step";
+    private const string FillerWordPattern = "^(?:" + FillerWords + "|" + FillerNouns + ")$";
+
+    /// <summary>Words that keep the charge as the subject of "la anterior", unlike a noun ("la anterior factura").</summary>
+    internal const string WordsAfterUnstatedCharge = ExplanationWords + "|" + FillerWords + "|otra vez";
 
     private const string PossessiveOfThingPattern =
         @"^(?:months?|years?|what|it|that|let|how|who|there|here|charge|tenant|one)$";

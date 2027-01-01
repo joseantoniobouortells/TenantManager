@@ -77,10 +77,10 @@ Especificaciones: `csv-export`, `ui-refactor`.
 - **Seguimientos** («¿Y la del mes pasado?»): `ChargeExplanationRequestResolver.IsRecognizedFollowUp` los resuelve sin el modelo. Sin conector, es una pregunta nueva. Un año solo no basta.
 - **Inquilino:** el que devuelve el modelo nunca basta. `ChargeExplanationNameReader` busca a la persona nombrada; si no se nombra a nadie, usa la de la conversación. Si no existe o es ambiguo, pide aclaración.
 - **Qué es un nombre:** en un seguimiento, toda palabra fuera del vocabulario. En una pregunta completa, además debe llevar mayúscula a mitad de frase, preposición o posesivo, o ir junto a otro nombre. «Habitación» nunca lo es. «Ella», «her» y «hers» mantienen al inquilino; «él», «his» y «him» piden aclaración.
-- **Listas de palabras:** si falta una común, pide una aclaración innecesaria. Los temas de otras consultas están en `OtherSubjectPattern` y `OtherTopicWords`.
+- **Listas de palabras:** si falta una común, pide una aclaración innecesaria. Los temas de otras consultas están en `OtherSubjectPattern` y `OtherTopicWords`. Los sustantivos corrientes van en `FillerNouns`, no en `FillerWords`: una palabra de `FillerWords` detrás de «la anterior» deja la cuota como tema.
 - **Meses que son nombres:** junto a un nombre cuentan como apellido («Laura Mayo»), salvo que lleven año. «¿Y la de Julio?» pregunta a cuál se refiere.
 - **Año:** en una pregunta nueva, la última vez que ocurre el mes, hasta el mes siguiente a hoy. En un seguimiento, el más cercano al mes explicado; a seis meses justos, el anterior.
-- **Periodos relativos:** «mes pasado» y «hace N meses» cuentan desde hoy. «Mes anterior» y «mes siguiente», desde el mes explicado en un seguimiento. «Hace un año» es el mismo mes un año antes. Sin mes se usa el actual; con varios, pide aclaración.
+- **Periodos relativos:** «mes pasado» y «hace N meses» cuentan desde hoy. «Mes anterior» y «mes siguiente», desde el mes explicado en un seguimiento, igual que «anterior», «siguiente» o «próxima» si se refieren a la cuota («¿Y la anterior?») y no a otra cosa («el inquilino anterior», «la anterior factura») ni a una comparación («como la anterior»). Si no está claro a qué se refieren («¿Y el anterior?»), pide el mes; «la del inquilino anterior» conserva el explicado. Si se indica un año que no contiene ese mes contiguo, se usa el mes explicado en ese año. «Hace un año» es el mismo mes un año antes. Sin mes se usa el actual; con varios, pide aclaración.
 
 Especificaciones: `assistant-charge-explanation`, `local-ai-assistant`, `local-ai-semantic-query-planner`, `semantic-request-layer`, `ai-evaluation-dataset`.
 
@@ -146,5 +146,4 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 
 - `PaymentStatusLocalizerConverter.cs` no se usa y se puede borrar.
 - El buscador de Pagos compara el estado con su nombre interno en inglés, y el selector del formulario lo muestra sin traducir.
-- Tras explicar una cuota, «¿Y la cuota anterior?» y «¿Y la cuota siguiente?» repiten el mismo mes. «¿Y la del mes anterior?» funciona.
 - Cambiar de pestaña mientras se edita un gasto puede hacer que se pierdan los cambios al guardar. Sin reproducir.
