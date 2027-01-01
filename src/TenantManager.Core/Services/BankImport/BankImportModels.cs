@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace TenantManager.Core.Services.BankImport;
 
@@ -179,7 +180,9 @@ public sealed record BankPreviewRow(
     bool NeedsReview,
     IReadOnlyList<string> ReviewReasons,
     IReadOnlyList<BankDuplicateMatch> ProbableDuplicates,
-    IReadOnlyList<BankReversalPairMatch> PotentialReversalPairs);
+    IReadOnlyList<BankReversalPairMatch> PotentialReversalPairs,
+    // Amount cell as written in the file, used to check its format. Not part of the preview output.
+    [property: JsonIgnore] string RawAmount = "");
 
 public sealed record BankImportPreviewSummary(
     int TotalDataRows,

@@ -361,63 +361,12 @@ public static class BankImportPreviewService
             }
 
             // Evidence-graded probable duplicates against existing ExpenseInvoices for this PropertyId
-            var duplicates = new List<BankDuplicateMatch>();
-            bool hasStrongExistingPropertyConceptOverlap = false;
-            if (absAmount.HasValue && absAmount.Value > 0 && proposedYear.HasValue && proposedMonth.HasValue)
-            {
-                foreach (var existing in existingPropertyExpenses)
-                {
-                    if (existing.PropertyId != options.PropertyId)
-                        continue;
-
-                    bool amountMatch = Math.Abs(existing.Amount - absAmount.Value) <= 0.01m;
-                    if (!amountMatch)
-                        continue;
-
-                    int monthDiff = Math.Abs((existing.Year * 12 + existing.Month) - (proposedYear.Value * 12 + proposedMonth.Value));
-                    if (monthDiff > 1)
-                        continue;
-
-                    var existingTokens = ExtractMeaningfulTokens(existing.Concept + " " + existing.Notes);
-                    bool conceptOverlap = HasTokenOverlap(rowTokens, existingTokens);
-
-                    // Do not flag unrelated concepts in an adjacent month as duplicates
-                    if (monthDiff == 1 && !conceptOverlap)
-                        continue;
-
-                    var strength = (monthDiff == 0, conceptOverlap) switch
-                    {
-                        (true, true) => BankDuplicateMatchStrength.Strong,
-                        (false, true) => BankDuplicateMatchStrength.Moderate,
-                        _ => BankDuplicateMatchStrength.WeakAmountOnly
-                    };
-
-                    if (conceptOverlap)
-                        hasStrongExistingPropertyConceptOverlap = true;
-
-                    var reason = strength switch
-                    {
-                        BankDuplicateMatchStrength.Strong =>
-                            $"Strong match: existing expense #{existing.Id} ('{existing.Concept}') in {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € and overlapping concept.",
-                        BankDuplicateMatchStrength.Moderate =>
-                            $"Moderate match: existing expense #{existing.Id} ('{existing.Concept}') in adjacent month {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € and overlapping concept.",
-                        _ =>
-                            $"Weak amount-only coincidence: existing expense #{existing.Id} ('{existing.Concept}') in {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € but different concept (not certainty)."
-                    };
-
-                    duplicates.Add(new BankDuplicateMatch(
-                        Kind: BankDuplicateKind.ExistingDatabaseExpense,
-                        MatchStrength: strength,
-                        ExistingExpenseId: existing.Id,
-                        OtherSourceRowIndex: null,
-                        MatchedAmount: existing.Amount,
-                        MatchedYear: existing.Year,
-                        MatchedMonth: existing.Month,
-                        MatchedConcept: existing.Concept,
-                        ConceptOverlap: conceptOverlap,
-                        Reason: reason));
-                }
-            }
+            IReadOnlyList<BankDuplicateMatch> duplicates =
+                absAmount.HasValue && absAmount.Value > 0 && proposedYear.HasValue && proposedMonth.HasValue
+                    ? GradeAgainstExistingExpenses(
+                        options.PropertyId, absAmount.Value, proposedYear.Value, proposedMonth.Value, rowTokens, existingPropertyExpenses)
+                    : Array.Empty<BankDuplicateMatch>();
+            bool hasStrongExistingPropertyConceptOverlap = duplicates.Any(d => d.ConceptOverlap);
 
             if (duplicates.Count > 0)
             {
@@ -493,7 +442,8 @@ public static class BankImportPreviewService
                 NeedsReview: reviewReasons.Count > 0 || classification == BankMovementClassification.Ambiguous,
                 ReviewReasons: reviewReasons,
                 ProbableDuplicates: duplicates,
-                PotentialReversalPairs: Array.Empty<BankReversalPairMatch>()));
+                PotentialReversalPairs: Array.Empty<BankReversalPairMatch>(),
+                RawAmount: GetRawAmount(gridRow, mapping)));
             parsedPrimaryDates.Add(primaryDate);
         }
 
@@ -530,34 +480,7 @@ public static class BankImportPreviewService
 
                 if (sameSign && (sameDate || conceptOverlap))
                 {
-                    var strength = (sameDate, conceptOverlap) switch
-                    {
-                        (true, true) => BankDuplicateMatchStrength.Strong,
-                        (false, true) => BankDuplicateMatchStrength.Moderate,
-                        _ => BankDuplicateMatchStrength.WeakAmountOnly
-                    };
-
-                    var reason = strength switch
-                    {
-                        BankDuplicateMatchStrength.Strong =>
-                            $"Row {r2.SourceRowIndex} has same date, concept, and amount {r2.AbsoluteAmount.Value:0.00} {r2.Currency} (may still be two legitimate identical charges).",
-                        BankDuplicateMatchStrength.Moderate =>
-                            $"Row {r2.SourceRowIndex} has same concept and amount {r2.AbsoluteAmount.Value:0.00} {r2.Currency} on a different date (may be a recurring charge).",
-                        _ =>
-                            $"Weak amount-only coincidence with row {r2.SourceRowIndex} on same date ({r2.AbsoluteAmount.Value:0.00} {r2.Currency}, concepts differ)."
-                    };
-
-                    extraDupes.Add(new BankDuplicateMatch(
-                        Kind: BankDuplicateKind.WithinFileDuplicate,
-                        MatchStrength: strength,
-                        ExistingExpenseId: null,
-                        OtherSourceRowIndex: r2.SourceRowIndex,
-                        MatchedAmount: r2.AbsoluteAmount.Value,
-                        MatchedYear: r2.ProposedOperationalYear,
-                        MatchedMonth: r2.ProposedOperationalMonth,
-                        MatchedConcept: r2.ProposedConcept,
-                        ConceptOverlap: conceptOverlap,
-                        Reason: reason));
+                    extraDupes.Add(GradeWithinFile(sameDate, conceptOverlap, r2));
                     addedWithinFileDupe = true;
                 }
                 else if (oppositeSign && conceptOverlap)
@@ -879,6 +802,16 @@ public static class BankImportPreviewService
         return (null, null, "No amount or debit/credit column mapped.");
     }
 
+    // Text of the cell from which ParseRowAmount takes a charge.
+    private static string GetRawAmount(BankSheetRow row, BankColumnMapping mapping)
+    {
+        var rawDebit = GetCell(row, mapping.DebitColumnIndex);
+        if (!string.IsNullOrWhiteSpace(rawDebit))
+            return rawDebit;
+        var rawCredit = GetCell(row, mapping.CreditColumnIndex);
+        return !string.IsNullOrWhiteSpace(rawCredit) ? rawCredit : GetCell(row, mapping.AmountColumnIndex);
+    }
+
     public static bool TryParseDecimal(string raw, out decimal value, out string? currencyHint)
     {
         value = 0m;
@@ -971,15 +904,14 @@ public static class BankImportPreviewService
         if (!signedAmount.HasValue || signedAmount.Value == 0m || !hasValidDate)
             return BankMovementClassification.Ambiguous;
 
-        var norm = NormalizeForMatching(combinedText);
-
-        if (TransferKeywords.Any(k => ContainsWholePhrase(norm, k)))
+        var byKeywords = ClassifyByKeywords(combinedText);
+        if (byKeywords == BankMovementClassification.InternalTransfer)
         {
             reviewReasons.Add("Detected internal transfer keywords; not treated as a tenant expense.");
             return BankMovementClassification.InternalTransfer;
         }
 
-        if (RefundKeywords.Any(k => ContainsWholePhrase(norm, k)))
+        if (byKeywords == BankMovementClassification.RefundOrReversal)
         {
             reviewReasons.Add("Detected refund/reversal keywords; review whether this offsets an existing expense.");
             return BankMovementClassification.RefundOrReversal;
@@ -987,6 +919,7 @@ public static class BankImportPreviewService
 
         if (signedAmount.Value > 0m)
         {
+            var norm = NormalizeForMatching(combinedText);
             if (!IncomeKeywords.Any(k => ContainsWholePhrase(norm, k)))
                 reviewReasons.Add("Positive amount (credit/inflow); excluded from expense candidates.");
             return BankMovementClassification.IncomeOrCredit;
@@ -998,6 +931,113 @@ public static class BankImportPreviewService
 
         return BankMovementClassification.CandidateExpense;
     }
+
+    /// <summary>Returns InternalTransfer or RefundOrReversal when the text says so; otherwise null.</summary>
+    internal static BankMovementClassification? ClassifyByKeywords(string text)
+    {
+        var norm = NormalizeForMatching(text);
+        if (TransferKeywords.Any(k => ContainsWholePhrase(norm, k)))
+            return BankMovementClassification.InternalTransfer;
+        if (RefundKeywords.Any(k => ContainsWholePhrase(norm, k)))
+            return BankMovementClassification.RefundOrReversal;
+        return null;
+    }
+
+    /// <summary>Grades one charge against the expenses already stored for the property.</summary>
+    internal static List<BankDuplicateMatch> GradeAgainstExistingExpenses(
+        int propertyId,
+        decimal absAmount,
+        int year,
+        int month,
+        HashSet<string> rowTokens,
+        IReadOnlyList<ExpenseInvoice> existingPropertyExpenses)
+    {
+        var duplicates = new List<BankDuplicateMatch>();
+        foreach (var existing in existingPropertyExpenses)
+        {
+            if (existing.PropertyId != propertyId)
+                continue;
+
+            bool amountMatch = Math.Abs(existing.Amount - absAmount) <= 0.01m;
+            if (!amountMatch)
+                continue;
+
+            int monthDiff = Math.Abs((existing.Year * 12 + existing.Month) - (year * 12 + month));
+            if (monthDiff > 1)
+                continue;
+
+            var existingTokens = ExtractMeaningfulTokens(existing.Concept + " " + existing.Notes);
+            bool conceptOverlap = HasTokenOverlap(rowTokens, existingTokens);
+
+            // Do not flag unrelated concepts in an adjacent month as duplicates
+            if (monthDiff == 1 && !conceptOverlap)
+                continue;
+
+            var strength = GradeStrength(monthDiff == 0, conceptOverlap);
+            var reason = strength switch
+            {
+                BankDuplicateMatchStrength.Strong =>
+                    $"Strong match: existing expense #{existing.Id} ('{existing.Concept}') in {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € and overlapping concept.",
+                BankDuplicateMatchStrength.Moderate =>
+                    $"Moderate match: existing expense #{existing.Id} ('{existing.Concept}') in adjacent month {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € and overlapping concept.",
+                _ =>
+                    $"Weak amount-only coincidence: existing expense #{existing.Id} ('{existing.Concept}') in {existing.Year}-{existing.Month:D2} has same amount {existing.Amount:0.00} € but different concept (not certainty)."
+            };
+
+            duplicates.Add(new BankDuplicateMatch(
+                Kind: BankDuplicateKind.ExistingDatabaseExpense,
+                MatchStrength: strength,
+                ExistingExpenseId: existing.Id,
+                OtherSourceRowIndex: null,
+                MatchedAmount: existing.Amount,
+                MatchedYear: existing.Year,
+                MatchedMonth: existing.Month,
+                MatchedConcept: existing.Concept,
+                ConceptOverlap: conceptOverlap,
+                Reason: reason));
+        }
+
+        return duplicates;
+    }
+
+    /// <summary>
+    /// Describes the match with another row of the same file that has the same amount, currency and sign,
+    /// and also the same date, an overlapping concept, or both.
+    /// </summary>
+    internal static BankDuplicateMatch GradeWithinFile(bool sameDate, bool conceptOverlap, BankPreviewRow other)
+    {
+        var otherAmount = other.AbsoluteAmount.GetValueOrDefault();
+        var strength = GradeStrength(sameDate, conceptOverlap);
+        var reason = strength switch
+        {
+            BankDuplicateMatchStrength.Strong =>
+                $"Row {other.SourceRowIndex} has same date, concept, and amount {otherAmount:0.00} {other.Currency} (may still be two legitimate identical charges).",
+            BankDuplicateMatchStrength.Moderate =>
+                $"Row {other.SourceRowIndex} has same concept and amount {otherAmount:0.00} {other.Currency} on a different date (may be a recurring charge).",
+            _ =>
+                $"Weak amount-only coincidence with row {other.SourceRowIndex} on same date ({otherAmount:0.00} {other.Currency}, concepts differ)."
+        };
+
+        return new BankDuplicateMatch(
+            Kind: BankDuplicateKind.WithinFileDuplicate,
+            MatchStrength: strength,
+            ExistingExpenseId: null,
+            OtherSourceRowIndex: other.SourceRowIndex,
+            MatchedAmount: otherAmount,
+            MatchedYear: other.ProposedOperationalYear,
+            MatchedMonth: other.ProposedOperationalMonth,
+            MatchedConcept: other.ProposedConcept,
+            ConceptOverlap: conceptOverlap,
+            Reason: reason);
+    }
+
+    private static BankDuplicateMatchStrength GradeStrength(bool sameTime, bool conceptOverlap) =>
+        (sameTime, conceptOverlap) switch
+        {
+            (true, true) => BankDuplicateMatchStrength.Strong,
+            (false, true) => BankDuplicateMatchStrength.Moderate,
+            _ => BankDuplicateMatchStrength.WeakAmountOnly
+        };
 
     private static (ExpenseCategory? Category, string? Evidence) MatchCategoryWithEvidence(
         string combinedText,
@@ -1053,7 +1093,7 @@ public static class BankImportPreviewService
             RegexOptions.CultureInvariant);
     }
 
-    private static HashSet<string> ExtractMeaningfulTokens(string? text)
+    internal static HashSet<string> ExtractMeaningfulTokens(string? text)
     {
         var tokens = new HashSet<string>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(text))
@@ -1075,7 +1115,7 @@ public static class BankImportPreviewService
         return tokens;
     }
 
-    private static bool HasTokenOverlap(HashSet<string> a, HashSet<string> b)
+    internal static bool HasTokenOverlap(HashSet<string> a, HashSet<string> b)
     {
         if (a.Count == 0 || b.Count == 0)
             return false;
