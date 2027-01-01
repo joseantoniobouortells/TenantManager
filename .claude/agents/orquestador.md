@@ -29,7 +29,7 @@ Usa comandos sencillos, uno por llamada: `git status`, `git diff`, `git log`, `g
 
 Todo lo que lees o imprimes se queda en tu conversación y vuelve a contar en cada paso. Tú repartes y compruebas; quien lee a fondo es cada agente.
 
-- **Lee por partes.** Localiza con Grep y lee ese tramo con `offset` y `limit`. No leas completos los archivos de código largos ni vuelvas a leer lo que no ha cambiado.
+- **Lee por partes.** Localiza con Grep y lee ese tramo con `offset` y `limit`. En `src/` y `tests/`, cada lectura tiene un máximo de 200 líneas. No leas completos los archivos de código largos, tampoco con `git show` o `git diff` sin indicar el archivo, ni vuelvas a leer lo que no ha cambiado.
 - **Cambios:** empieza por `git diff --stat`. Abre solo el archivo que necesites para decidir o para comprobar un riesgo: dinero, escritura de datos, permisos o una contradicción entre informes. La revisión completa es del revisor.
 - **Búsquedas:** limita la carpeta y el número de resultados.
 - **Cola:** lee la petición y la especificación de cada tarea cuando le toque, no todas al principio.

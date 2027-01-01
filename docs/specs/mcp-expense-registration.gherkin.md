@@ -67,6 +67,23 @@ Feature: Register expenses from an MCP client with confirmation in the applicati
     When the client proposes its rows with a mapping that omits that column
     Then it receives invalid_rows and no proposal is created
 
+  Scenario: The mapping uses a balance column with a longer header
+    Given a statement with a column "Saldo contable"
+    When the client proposes its rows with that column as the amount
+    Then it receives invalid_rows and no proposal is created
+
+  Scenario Outline: Other ways to write a transfer, a refund or a currency
+    When the client proposes a row with the text "<text>"
+    Then it receives invalid_rows and no proposal is created
+
+    Examples:
+      | text                         |
+      | Transferencia  entre cuentas |
+      | Traspasos                    |
+      | Devoluciones                 |
+      | 49,07 dólares                |
+      | 49,07 US $                   |
+
   Scenario: An unmapped cell reveals what the movement is
     Given a row whose unmapped cells show a transfer, a refund or an amount in another currency
     When the client proposes that row

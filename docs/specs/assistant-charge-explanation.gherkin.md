@@ -45,6 +45,36 @@ Feature: Explain a monthly charge in the assistant
     When the user asks for April in a follow-up
     Then the April closest to the explained month is used
 
+  Scenario Outline: The previous or next charge after an explanation
+    Given the previous answer explained the December 2026 charge of Laura Gomez
+    When the user asks "<question>"
+    Then the charge of <month> of Laura Gomez is explained
+
+    Examples:
+      | question                    | month         |
+      | ¿Y la cuota anterior?       | November 2026 |
+      | ¿Y la siguiente?            | January 2027  |
+      | ¿Y la cuota pasada?         | November 2026 |
+      | ¿Y la cuota que viene?      | January 2027  |
+      | And the last charge?        | November 2026 |
+      | Explícame la cuota anterior | November 2026 |
+      | Explain the next charge     | January 2027  |
+
+  Scenario Outline: The previous or next charge without an earlier explanation
+    Given today is in January 2027 and no charge was explained before
+    When the user asks "<question>"
+    Then the charge of <month> of Laura Gomez is explained
+
+    Examples:
+      | question                                   | month         |
+      | Explícame la cuota anterior de Laura Gomez | December 2026 |
+      | Explain Laura Gomez's next charge          | February 2027 |
+
+  Scenario: The last month always counts from today
+    Given today is in January 2027 and the previous answer explained March 2025
+    When the user asks "¿Y la del mes pasado?"
+    Then December 2026 is explained
+
   Scenario: A follow-up names another tenant
     Then the named tenant is used, never the previous one
     And an unknown or ambiguous name asks for clarification
