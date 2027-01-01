@@ -85,7 +85,7 @@ public sealed class ExpenseRegistrationCoordinator : IExpenseConfirmationCoordin
         if (draft == null)
             return error!;
 
-        var minutes = Math.Clamp(_getExpiryMinutes(), MinExpiryMinutes, MaxExpiryMinutes);
+        var minutes = ExpenseRegistrationOptions.ClampExpiry(_getExpiryMinutes());
         return ExpenseRegistrationResult.Success(_store.Add(draft, TimeSpan.FromMinutes(minutes)));
     }
 

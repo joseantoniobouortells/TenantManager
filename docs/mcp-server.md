@@ -1,6 +1,6 @@
-# TenantManager MCP Server (Read-Only)
+# TenantManager MCP Server
 
-`TenantManager.Mcp` provides a **strictly read-only Model Context Protocol (MCP)** server that exposes deterministic rental charge explanations directly from `TenantManager.Core` (zero Avalonia/UI dependency in Core/Mcp, zero LLM dependency).
+`TenantManager.Mcp` provides a local **Model Context Protocol (MCP)** server that exposes deterministic queries, such as rental charge explanations, directly from `TenantManager.Core` (zero Avalonia/UI dependency in Core/Mcp, zero LLM dependency). It opens the database read-only, and by default it only allows queries: registering expenses requires enabling a permission in Settings and accepting each proposal in an application window (see section 2).
 
 It supports **two local transports** sharing the exact same read-only SQLite layer and tool set:
 1. **Integrated Local Streamable HTTP (`http://127.0.0.1:<port>/mcp`):** Starts automatically when you open `TenantManager.App` (configurable in **Settings**, default port `5189`) and shuts down cleanly on exit. Can also be run standalone via `TenantManager.Mcp --db <path> --http --port 5189`.
@@ -15,7 +15,8 @@ It supports **two local transports** sharing the exact same read-only SQLite lay
 - **Persistent OS-Protected Pairing Token (`McpTokenStore`):** Generated once (32-byte random base64url) and stored in your OS user profile (`<LocalApplicationData>/TenantManager/mcp-token`) with owner-only `0600` permissions on macOS/Linux. It persists across app restarts so you **never** have to re-copy or reconfigure a token after one-time setup. Click **Rotate Token** in Settings at any time to revoke the old token immediately.
 - **Strict Read-Only SQLite (`ReadOnlyDatabaseFactory`):** Opens the existing SQLite database explicitly with `Mode=ReadOnly`, `PRAGMA query_only = ON`, and EF Core `QueryTrackingBehavior.NoTracking`. Never creates, migrates, repairs, or writes to the database.
 - **Loopback-Only Binding & Anti-CSRF:** Binds strictly to `127.0.0.1` (never `0.0.0.0`), requires constant-time Bearer token verification (`401`), validates `Host` (`127.0.0.1`/`localhost`), and rejects any browser `Origin` header (`403`).
-- **No Mutating Tools:** Exposes only `list_properties`, `list_tenants`, and `explain_charge` (no write tools, no arbitrary SQL, no shell access).
+- **No Tool Writes to the Database Directly:** There is no arbitrary SQL and no shell access. `save_bank_column_mapping` only writes a local configuration file, outside SQLite.
+- **Registering Expenses (Permission Disabled by Default):** **Settings → Local MCP Server → Allow registering expenses via MCP** and its expiry time (1–60 minutes, 15 by default) take effect without restarting the server. `TenantManager.App`, not the MCP server, saves the expenses, and only after the user accepts the proposal in the confirmation window. The tools that create proposals are not available yet, so for now every tool only queries the database.
 - **Privacy Notice (External/Cloud Models):** MCP does **not** by itself keep data local. If your MCP client forwards tool outputs to an external/cloud model (such as ChatGPT / OpenAI, Claude, or Gemini), tenant names and financial amounts returned by the tools will leave your machine.
 
 ## 3. Recommended App-Dependent Setup (One-Time Configuration, Zero Token Re-Copying)
@@ -26,7 +27,7 @@ For testing with an isolated fictitious DB (never touching your real DB):
 python3 scripts/create-fictitious-mcp-db.py /tmp/tm_mcp_fictitious.db --force
 TENANTMANAGER_DB_PATH=/tmp/tm_mcp_fictitious.db dotnet run --project src/TenantManager.App/TenantManager.App.csproj
 ```
-Check **Settings → Local MCP Server (Read-Only)** to verify status `Running (read-only) on http://127.0.0.1:5189/mcp`.
+Check **Settings → Local MCP Server** to verify status `Running on http://127.0.0.1:5189/mcp`.
 
 ### Step 2 — One-Time Client Configuration (App-Dependent `--bridge`, Recommended for All Clients)
 `TenantManager.Mcp --bridge` is a thin client-only `stdio`-to-HTTP relay that **never** opens SQLite and **never** starts a server. It reads the `0600` pairing token automatically and forwards requests to `http://127.0.0.1:5189/mcp`. If `TenantManager.App` is closed, it returns an explicit error and accesses zero data.
@@ -55,7 +56,7 @@ Check **Settings → Local MCP Server (Read-Only)** to verify status `Running (r
   claude mcp add tenantmanager -- dotnet /ABSOLUTE/PATH/TO/src/TenantManager.Mcp/bin/Debug/net10.0/TenantManager.Mcp.dll --bridge --port 5189
   ```
 
-## 4. Exposed Tools (Read-Only)
+## 4. Main Query Tools (Read-Only)
 
 | Tool | Parameters | Description |
 |---|---|---|

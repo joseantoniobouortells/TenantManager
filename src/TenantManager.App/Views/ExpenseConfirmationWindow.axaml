@@ -1,0 +1,101 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:views="using:TenantManager.App.Views"
+        mc:Ignorable="d" d:DesignWidth="760" d:DesignHeight="620"
+        x:Class="TenantManager.App.Views.ExpenseConfirmationWindow"
+        x:CompileBindings="False"
+        Title="{DynamicResource ExpenseConfirmTitle}"
+        Icon="avares://TenantManager.App/Assets/app-icon.ico"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Width="760" Height="620" MinWidth="560" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Window.Styles>
+        <Style Selector="TextBlock.Result">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="TextBlock.Result.Registered">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <!-- Only the rows scroll: the total and the buttons are always visible. -->
+    <Grid RowDefinitions="Auto,*,Auto" Margin="24">
+        <StackPanel Grid.Row="0" Spacing="8" Margin="0 0 0 16">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="H2" Text="{DynamicResource ExpenseConfirmTitle}" Margin="0" TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="16 0 0 0" VerticalAlignment="Center" IsVisible="{Binding IsCountingDown}">
+                    <TextBlock Text="{DynamicResource ExpenseConfirmTimeLeft}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding TimeLeftText}" FontWeight="SemiBold" />
+                </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Text="{DynamicResource ExpenseConfirmProperty}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 6 0" />
+                <TextBlock Grid.Column="1" Text="{Binding PropertyName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" ClipToBounds="True" />
+            </Grid>
+            <TextBlock Text="{DynamicResource ExpenseConfirmStatementNotice}" IsVisible="{Binding IsStatement}" TextWrapping="Wrap" />
+            <TextBlock Text="{DynamicResource ExpenseConfirmDuplicatesNotice}" IsVisible="{Binding HasProbableDuplicates}" Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Rows}" Margin="0 0 16 0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource TableBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16 12" Margin="0 0 0 8">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding Concept}" FontWeight="Medium" TextWrapping="Wrap" ClipToBounds="True" />
+                                    <TextBlock Grid.Column="1" Text="{Binding AmountText}" FontWeight="SemiBold" Margin="16 0 0 0" VerticalAlignment="Top" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <TextBlock Text="{Binding PeriodText}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 12 0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding CategoryName}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" ClipToBounds="True" />
+                                </Grid>
+                                <TextBlock Text="{Binding Notes}" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" ClipToBounds="True" />
+
+                                <ItemsControl ItemsSource="{Binding Duplicates}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0 4 0 0">
+                                                <TextBlock views:LocalizedText.Key="{Binding TextKey}" Foreground="{DynamicResource DangerBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" ClipToBounds="True" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{DynamicResource ExpenseConfirmRefundWarning}" IsVisible="{Binding HasRefundWarning}" Foreground="{DynamicResource DangerBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock views:LocalizedText.Key="{Binding OutcomeTextKey}" IsVisible="{Binding OutcomeTextKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Spacing="12" Margin="0 16 0 0">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                <TextBlock Text="{DynamicResource ExpenseConfirmCount}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding RowCount}" FontWeight="SemiBold" Margin="6 0 0 0" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{DynamicResource TotalText}" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding TotalText}" FontSize="18" FontWeight="Bold" Margin="8 0 0 0" VerticalAlignment="Center" />
+            </Grid>
+
+            <TextBlock Text="{DynamicResource ExpenseConfirmSaving}" IsVisible="{Binding IsSaving}" FontWeight="SemiBold" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasResult}">
+                <TextBlock Classes="Result" Classes.Registered="{Binding IsRegistered}" views:LocalizedText.Key="{Binding ResultTextKey}" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" />
+                <TextBlock views:LocalizedText.Key="{Binding ResultDetailTextKey}" IsVisible="{Binding ResultDetailTextKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
+                <TextBlock Text="{DynamicResource ExpenseConfirmAuditWarning}" IsVisible="{Binding HasAuditWarning}" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+                <Button x:Name="CancelButton" Command="{Binding CloseCommand}" IsCancel="True" Classes="Action" Padding="16 8">
+                    <TextBlock views:LocalizedText.Key="{Binding CloseTextKey}" />
+                </Button>
+                <!-- It never takes the keyboard focus, so neither Enter nor the space bar can accept: only a click can. -->
+                <Button x:Name="AcceptButton" Content="{DynamicResource ExpenseConfirmAccept}" Command="{Binding AcceptCommand}" Focusable="False" IsDefault="False" Classes="Primary" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

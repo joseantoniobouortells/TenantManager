@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Styling;
 using TenantManager.App.Data;
 using TenantManager.Core.Services.AI;
+using TenantManager.Core.Services.ExpenseRegistration;
 
 namespace TenantManager.App.ViewModels;
 
@@ -44,6 +45,9 @@ public class SettingsViewModel : ViewModelBase
     private string _modelsStatusMessage = "";
     private bool _isMcpEnabled = true;
     private int _mcpPort = 5189;
+    private readonly ExpenseRegistrationOptions _expenseOptions;
+    private bool _isMcpExpenseWriteEnabled;
+    private int _mcpExpenseExpiryMinutes;
 
     public ObservableCollection<string> AvailableModels { get; } = new();
 
@@ -103,13 +107,45 @@ public class SettingsViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Permission to register expenses through MCP. It applies at once, also to an open proposal.</summary>
+    public bool IsMcpExpenseWriteEnabled
+    {
+        get => _isMcpExpenseWriteEnabled;
+        set
+        {
+            if (SetProperty(ref _isMcpExpenseWriteEnabled, value))
+            {
+                _expenseOptions.IsWriteEnabled = value;
+                SaveCurrentSettings();
+            }
+        }
+    }
+
+    /// <summary>Minutes until a proposal expires, from 1 to 60. It applies to new proposals.</summary>
+    public decimal McpExpenseExpiryMinutes
+    {
+        get => _mcpExpenseExpiryMinutes;
+        set
+        {
+            var rounded = Math.Round(value, MidpointRounding.AwayFromZero);
+            if (rounded is >= ExpenseRegistrationCoordinator.MinExpiryMinutes and <= ExpenseRegistrationCoordinator.MaxExpiryMinutes &&
+                SetProperty(ref _mcpExpenseExpiryMinutes, (int)rounded))
+            {
+                _expenseOptions.ExpiryMinutes = _mcpExpenseExpiryMinutes;
+                SaveCurrentSettings();
+            }
+        }
+    }
+
     public string McpStatusText => App.McpServer.StatusMessage;
     public string McpEndpointUrl => App.McpServer.EndpointUrl;
     public string McpAccessToken => App.McpServer.AccessToken;
     public bool IsMcpRunning => App.McpServer.Status == TenantManager.Mcp.McpServerStatus.Running;
 
-    public SettingsViewModel()
+    /// <param name="expenseOptions">Receives the changes of permission and expiry; by default, those of the application.</param>
+    public SettingsViewModel(ExpenseRegistrationOptions? expenseOptions = null)
     {
+        _expenseOptions = expenseOptions ?? App.ExpenseOptions;
         var settings = SettingsPersistence.LoadSettings();
 
         // 1. Initialize Theme
@@ -143,6 +179,8 @@ public class SettingsViewModel : ViewModelBase
         // 4. Initialize Local MCP Settings
         _isMcpEnabled = settings.IsMcpEnabled;
         _mcpPort = settings.McpPort is >= 1024 and <= 65535 ? settings.McpPort : TenantManager.Mcp.LocalMcpHttpServer.DefaultPort;
+        _isMcpExpenseWriteEnabled = settings.IsMcpExpenseWriteEnabled;
+        _mcpExpenseExpiryMinutes = ExpenseRegistrationOptions.ClampExpiry(settings.McpExpenseExpiryMinutes);
 
         LoadModelsCommand = new RelayCommand(
             _ => { _ = LoadModelsAsync(); },
@@ -362,7 +400,9 @@ public class SettingsViewModel : ViewModelBase
             AiEndpoint = this.AiEndpoint,
             AiModelName = this.AiModelName,
             IsMcpEnabled = this.IsMcpEnabled,
-            McpPort = this._mcpPort
+            McpPort = this._mcpPort,
+            IsMcpExpenseWriteEnabled = this.IsMcpExpenseWriteEnabled,
+            McpExpenseExpiryMinutes = this._mcpExpenseExpiryMinutes
         };
         SettingsPersistence.SaveSettings(settings);
     }

@@ -271,7 +271,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 McpServerStatus.Running,
                 actualPort,
                 token,
-                $"Running (read-only) on http://127.0.0.1:{actualPort}{McpPath}");
+                $"Running on http://127.0.0.1:{actualPort}{McpPath}");
             return true;
         }
         finally

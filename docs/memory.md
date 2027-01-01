@@ -389,3 +389,11 @@
     - *Duplicados:* La graduación se comparte con la vista previa (`GradeAgainstExistingExpenses` y `GradeWithinFile`). Usa el periodo del cliente y compara el concepto final y el texto del banco. Aceptar un duplicado solo cubre los que mostraba la propuesta; uno nuevo produce `conflict`.
     - *Guardado:* Las filas se guardan de una en una dentro de una transacción para saber cuál falla. Si el commit da error, se comprueba con otra conexión; si no se puede saber, el estado es `uncertain`.
     - *Auditoría:* `ExpenseAuditLog` no recibe nunca conceptos, importes, notas ni textos de excepción.
+139. **Registro de Gastos por MCP: Ajustes y Ventana (P-042, 01-01-2027):**
+    - *Estado:* La aplicación crea el coordinador, pero el servidor MCP aún no lo recibe ni tiene herramientas de registro. `App.ExpenseProposals` es lo único que se le debe entregar.
+    - *Permiso y caducidad:* Se guardan en `AppSettings`, pero el coordinador los lee de `ExpenseRegistrationOptions` (`App.ExpenseOptions`), en memoria: se aplican al momento, también si el archivo no se puede guardar. `SaveCurrentSettings` crea un `AppSettings` nuevo; todo ajuste nuevo debe añadirse ahí o se pierde.
+    - *Ventana:* `ExpenseConfirmationPresenter` la abre desde el hilo de la interfaz y rechaza la propuesta si no puede. No es modal, para poder consultar Gastos o quitar el permiso antes de responder. La lógica está en `ExpenseConfirmationViewModel`, y solo `Accept` se ejecuta en segundo plano.
+    - *Aceptar solo con clic:* El botón tiene `Focusable="False"`, así que ni Intro ni la barra espaciadora pueden pulsarlo. No hay que quitarlo.
+    - *Textos:* `LocalizedText.Key` muestra la clave que elige el ViewModel y sigue los cambios de idioma.
+    - *Actualizar Gastos:* `AddNewInvoices` inserta los gastos nuevos sin vaciar la lista ni el `ChangeTracker`. `LoadInvoices` no sirve: deja sin seguimiento el gasto que se está editando, y sus cambios no se guardarían.
+    - *Cierre:* `ExpenseRegistrationOptions.Close()` impide registrar nada más, y `DiscardAll` se ejecuta en el ThreadPool dentro del límite de 2,5 s de la entrada 126. La ventana solo impide cerrarse mientras guarda si la cierra el usuario, nunca al cerrar la aplicación.

@@ -10,7 +10,11 @@ public class AppSettings
     public string AiEndpoint { get; set; } = "http://localhost:1234/v1/chat/completions";
     public string AiModelName { get; set; } = "qwen3.5-4b";
 
-    // Local MCP Server (Read-Only)
+    // Local MCP Server
     public bool IsMcpEnabled { get; set; } = true;
     public int McpPort { get; set; } = 5189;
+
+    // Registering expenses through MCP: permission and minutes until a proposal expires (1-60)
+    public bool IsMcpExpenseWriteEnabled { get; set; } = false;
+    public int McpExpenseExpiryMinutes { get; set; } = 15;
 }

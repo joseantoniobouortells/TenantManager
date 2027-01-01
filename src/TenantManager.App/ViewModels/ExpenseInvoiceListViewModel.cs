@@ -272,6 +272,57 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         ApplyFiltersAndSort();
     }
 
+    /// <summary>
+    /// Adds to the list the expenses saved by another AppDbContext. Unlike <see cref="LoadInvoices"/>, it keeps the
+    /// tracked entities, the selection, the filters and the category lists, so an edit in progress is not lost.
+    /// </summary>
+    public void AddNewInvoices(int propertyId)
+    {
+        if (propertyId == 0 || propertyId != _currentPropertyId) return;
+
+        var knownIds = _allInvoices.Select(i => i.Id).ToHashSet();
+        var newInvoices = _db.ExpenseInvoices
+            .Where(i => i.PropertyId == propertyId)
+            .OrderBy(i => i.Id)
+            .Select(i => i.Id)
+            .ToList()
+            .Where(id => !knownIds.Contains(id))
+            .Select(id => _db.ExpenseInvoices.Find(id))
+            .OfType<ExpenseInvoice>()
+            .ToList();
+        if (newInvoices.Count == 0) return;
+
+        var categories = _db.ExpenseCategories.AsNoTracking().ToDictionary(c => c.Id);
+        foreach (var invoice in newInvoices)
+        {
+            if (categories.TryGetValue(invoice.CategoryId, out var category))
+            {
+                invoice.CategoryName = category.Name;
+                invoice.IsChargeableToTenant = category.IsChargeable;
+            }
+            _allInvoices.Add(invoice);
+
+            var year = invoice.Year.ToString();
+            if (!FilterYears.Contains(year))
+            {
+                // The first item means all years; the rest are in descending order.
+                int position = 1;
+                while (position < FilterYears.Count && int.Parse(FilterYears[position]) > invoice.Year) position++;
+                FilterYears.Insert(position, year);
+            }
+        }
+
+        // Clearing the list would also clear the selection, so each new expense is inserted in its place.
+        int index = 0;
+        foreach (var invoice in GetFilteredAndSorted())
+        {
+            if (index >= Invoices.Count || !ReferenceEquals(Invoices[index], invoice))
+                Invoices.Insert(index, invoice);
+            index++;
+        }
+        OnPropertyChanged(nameof(CanExportCsv));
+    }
+
     private void Sort(string? column)
     {
         if (string.IsNullOrWhiteSpace(column)) return;
@@ -295,7 +346,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         ApplyFiltersAndSort();
     }
 
-    private void ApplyFiltersAndSort()
+    private System.Collections.Generic.IEnumerable<ExpenseInvoice> GetFilteredAndSorted()
     {
         var filtered = _allInvoices.AsEnumerable();
 
@@ -319,7 +370,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
                 i.Month.ToString().Contains(q));
         }
 
-        filtered = _sortColumn switch
+        return _sortColumn switch
         {
             "Concept" => _sortAscending ? filtered.OrderBy(i => i.Concept) : filtered.OrderByDescending(i => i.Concept),
             "CategoryName" => _sortAscending ? filtered.OrderBy(i => i.CategoryName) : filtered.OrderByDescending(i => i.CategoryName),
@@ -328,9 +379,12 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
             "Amount" => _sortAscending ? filtered.OrderBy(i => i.Amount) : filtered.OrderByDescending(i => i.Amount),
             _ => filtered.OrderByDescending(i => i.Year).ThenByDescending(i => i.Month)
         };
+    }
 
+    private void ApplyFiltersAndSort()
+    {
         Invoices.Clear();
-        foreach (var inv in filtered)
+        foreach (var inv in GetFilteredAndSorted())
         {
             Invoices.Add(inv);
         }

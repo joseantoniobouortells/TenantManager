@@ -84,6 +84,16 @@ public class MainViewModel : ViewModelBase
         Assistant.RefreshSettings();
     }
 
+    /// <summary>Shows expenses saved by another AppDbContext, without losing an expense that is being edited.</summary>
+    public void RefreshExpenses(int propertyId)
+    {
+        // Another property loads its data when it is selected.
+        if (SelectedProperty?.Id != propertyId) return;
+
+        ExpenseList.AddNewInvoices(propertyId);
+        Dashboard.Refresh(propertyId);
+    }
+
     private void LoadProperties()
     {
         _db.ChangeTracker.Clear();
