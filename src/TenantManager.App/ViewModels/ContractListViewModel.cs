@@ -163,10 +163,12 @@ public class ContractListViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasSelectedContract));
                 OnPropertyChanged(nameof(IsExtensionPanelVisible));
                 LoadExtensions();
-                IsConfirmingDeleteExtension = false;
-                // Rebuilding the list also sets null here, and that must not discard an open extension form.
+                // Rebuilding the list also sets null here, and that must not discard an open extension form
+                // or a pending deletion.
                 if (_selectedItem != null)
                 {
+                    CancelDeleteContract();
+                    CancelDeleteExtension();
                     CancelExtension();
                     EditContract();
                 }
@@ -319,9 +321,10 @@ public class ContractListViewModel : ViewModelBase
         get => _selectedExtension;
         set
         {
-            if (SetProperty(ref _selectedExtension, value))
+            // Reloading the list also sets null here, and that must not discard a pending deletion.
+            if (SetProperty(ref _selectedExtension, value) && value != null)
             {
-                IsConfirmingDeleteExtension = false;
+                CancelDeleteExtension();
             }
         }
     }
@@ -402,8 +405,30 @@ public class ContractListViewModel : ViewModelBase
         set => SetProperty(ref _extensionEditNotes, value);
     }
 
+    private bool _hasSaveError;
+    /// <summary>True when the last save of the contract form failed.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
+    }
+
+    private bool _hasExtensionSaveError;
+    /// <summary>True when the last save of the extension form failed.</summary>
+    public bool HasExtensionSaveError
+    {
+        get => _hasExtensionSaveError;
+        private set => SetProperty(ref _hasExtensionSaveError, value);
+    }
+
     public void LoadContracts(int propertyId)
     {
+        if (propertyId != _currentPropertyId)
+        {
+            CancelDeleteContract();
+            CancelDeleteExtension();
+        }
+
         _currentPropertyId = propertyId;
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
@@ -470,7 +495,13 @@ public class ContractListViewModel : ViewModelBase
             OnPropertyChanged(nameof(HasSelectedContract));
             OnPropertyChanged(nameof(IsExtensionPanelVisible));
             LoadExtensions();
-            IsConfirmingDeleteExtension = false;
+
+            if (_extensionToDeleteId != null)
+            {
+                // Shows again which extension is being deleted. The property setter would close the confirmation.
+                _selectedExtension = Extensions.FirstOrDefault(e => e.Id == _extensionToDeleteId);
+                OnPropertyChanged(nameof(SelectedExtension));
+            }
         }
     }
 
@@ -649,6 +680,7 @@ public class ContractListViewModel : ViewModelBase
     private void StartNewContract()
     {
         SelectedItem = null;
+        CancelDeleteExtension();
         CancelExtension();
         _editingContract = null;
         SetFormProperty(_currentPropertyId);
@@ -668,6 +700,7 @@ public class ContractListViewModel : ViewModelBase
         EditVariableExpensePercentage = roomCount > 0 ? 100m / roomCount : 0m;
         EditNotes = null;
         EditExpenseOverrides.Clear();
+        HasSaveError = false;
         IsEditing = true;
 
         LoadAvailableExpenseCategories();
@@ -718,6 +751,7 @@ public class ContractListViewModel : ViewModelBase
         
         LoadAvailableExpenseCategories();
 
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -732,13 +766,14 @@ public class ContractListViewModel : ViewModelBase
         if (IsGarageContract && EditSelectedGarageSpot == null) return;
         if (!IsGarageContract && EditSelectedRoom == null) return;
 
-        if (IsGarageContract)
-        {
-            EditExpensePaymentType = ExpensePaymentType.Variable; // Doesn't matter much since values will be 0
-            EditFixedExpenseAmount = 0;
-            EditVariableExpensePercentage = 0;
-            EditExpenseOverrides.Clear();
-        }
+        // A garage contract has no expenses. The form is not changed, so that a failed save keeps what was written.
+        var expenseType = IsGarageContract ? ExpensePaymentType.Variable : EditExpensePaymentType;
+        var fixedExpenseAmount = expenseType == ExpensePaymentType.Fixed ? EditFixedExpenseAmount : 0;
+        var variableExpensePercentage =
+            !IsGarageContract && expenseType == ExpensePaymentType.Variable ? EditVariableExpensePercentage : 0;
+        var expenseOverrides = !IsGarageContract && expenseType == ExpensePaymentType.Variable
+            ? EditExpenseOverrides.ToList()
+            : new List<ContractExpensePercentageOverride>();
 
         if (_editingContract == null)
         {
@@ -755,21 +790,18 @@ public class ContractListViewModel : ViewModelBase
                 MonthlyRent = EditMonthlyRent,
                 DepositAmount = EditDepositAmount,
                 PaymentDay = EditPaymentDay,
-                ExpensePaymentType = EditExpensePaymentType,
-                FixedExpenseAmount = EditExpensePaymentType == ExpensePaymentType.Fixed ? EditFixedExpenseAmount : 0,
-                VariableExpensePercentage = EditExpensePaymentType == ExpensePaymentType.Variable ? EditVariableExpensePercentage : 0,
+                ExpensePaymentType = expenseType,
+                FixedExpenseAmount = fixedExpenseAmount,
+                VariableExpensePercentage = variableExpensePercentage,
                 Notes = EditNotes?.Trim()
             };
-            if (!IsGarageContract && EditExpensePaymentType == ExpensePaymentType.Variable)
+            foreach (var ov in expenseOverrides)
             {
-                foreach (var ov in EditExpenseOverrides)
+                contract.ExpenseOverrides.Add(new ContractExpensePercentageOverride
                 {
-                    contract.ExpenseOverrides.Add(new ContractExpensePercentageOverride
-                    {
-                        CategoryId = ov.CategoryId,
-                        Percentage = ov.Percentage
-                    });
-                }
+                    CategoryId = ov.CategoryId,
+                    Percentage = ov.Percentage
+                });
             }
             _db.RentalContracts.Add(contract);
         }
@@ -786,46 +818,40 @@ public class ContractListViewModel : ViewModelBase
             _editingContract.MonthlyRent = EditMonthlyRent;
             _editingContract.DepositAmount = EditDepositAmount;
             _editingContract.PaymentDay = EditPaymentDay;
-            _editingContract.ExpensePaymentType = EditExpensePaymentType;
-            _editingContract.FixedExpenseAmount = EditExpensePaymentType == ExpensePaymentType.Fixed ? EditFixedExpenseAmount : 0;
-            _editingContract.VariableExpensePercentage = EditExpensePaymentType == ExpensePaymentType.Variable ? EditVariableExpensePercentage : 0;
+            _editingContract.ExpensePaymentType = expenseType;
+            _editingContract.FixedExpenseAmount = fixedExpenseAmount;
+            _editingContract.VariableExpensePercentage = variableExpensePercentage;
             _editingContract.Notes = EditNotes?.Trim();
-            
-            if (EditExpensePaymentType == ExpensePaymentType.Variable)
-            {
-                var existingIds = EditExpenseOverrides.Where(o => o.Id != 0).Select(o => o.Id).ToHashSet();
-                var toRemove = _editingContract.ExpenseOverrides.Where(o => !existingIds.Contains(o.Id)).ToList();
-                foreach (var rm in toRemove) _db.ContractExpensePercentageOverrides.Remove(rm);
 
-                foreach (var ov in EditExpenseOverrides)
+            var existingIds = expenseOverrides.Where(o => o.Id != 0).Select(o => o.Id).ToHashSet();
+            var toRemove = _editingContract.ExpenseOverrides.Where(o => !existingIds.Contains(o.Id)).ToList();
+            foreach (var rm in toRemove) _db.ContractExpensePercentageOverrides.Remove(rm);
+
+            foreach (var ov in expenseOverrides)
+            {
+                if (ov.Id == 0)
                 {
-                    if (ov.Id == 0)
+                    _editingContract.ExpenseOverrides.Add(new ContractExpensePercentageOverride
                     {
-                        _editingContract.ExpenseOverrides.Add(new ContractExpensePercentageOverride
-                        {
-                            CategoryId = ov.CategoryId,
-                            Percentage = ov.Percentage
-                        });
-                    }
-                    else
+                        CategoryId = ov.CategoryId,
+                        Percentage = ov.Percentage
+                    });
+                }
+                else
+                {
+                    var existing = _editingContract.ExpenseOverrides.FirstOrDefault(x => x.Id == ov.Id);
+                    if (existing != null)
                     {
-                        var existing = _editingContract.ExpenseOverrides.FirstOrDefault(x => x.Id == ov.Id);
-                        if (existing != null)
-                        {
-                            existing.CategoryId = ov.CategoryId;
-                            existing.Percentage = ov.Percentage;
-                        }
+                        existing.CategoryId = ov.CategoryId;
+                        existing.Percentage = ov.Percentage;
                     }
                 }
             }
-            else
-            {
-                foreach(var rm in _editingContract.ExpenseOverrides.ToList()) _db.ContractExpensePercentageOverrides.Remove(rm);
-                _editingContract.ExpenseOverrides.Clear();
-            }
         }
 
-        _db.SaveChanges();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
+
         LoadContracts(_currentPropertyId);
         CancelEdit();
     }
@@ -849,8 +875,10 @@ public class ContractListViewModel : ViewModelBase
         EditExpenseOverrides.Clear();
         NewOverrideCategory = null;
         NewOverridePercentage = EditVariableExpensePercentage;
+        HasSaveError = false;
         IsEditing = false;
         SelectedItem = null;
+        CancelDeleteExtension();
         CancelExtension();
     }
 
@@ -886,7 +914,16 @@ public class ContractListViewModel : ViewModelBase
         }
     }
 
-    private ContractDisplayItem? _contractToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion of the contract failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _contractToDeleteId;
     private bool _isConfirmingDeleteContract;
     public bool IsConfirmingDeleteContract
     {
@@ -898,33 +935,35 @@ public class ContractListViewModel : ViewModelBase
     {
         if (param is ContractDisplayItem item)
         {
-            _contractToDelete = item;
+            _contractToDeleteId = item.Contract.Id;
+            HasDeleteError = false;
             IsConfirmingDeleteContract = true;
         }
     }
 
     private void ConfirmDeleteContract()
     {
-        if (_contractToDelete != null)
-        {
-            _db.RentalContracts.Remove(_contractToDelete.Contract);
-            _db.SaveChanges();
-            
-            if (SelectedItem?.Contract?.Id == _contractToDelete.Contract.Id)
-            {
-                SelectedItem = null;
-                CancelExtension();
-            }
+        if (_contractToDeleteId is not int id) return;
 
-            _contractToDelete = null;
-            IsConfirmingDeleteContract = false;
-            LoadContracts(_currentPropertyId);
+        HasDeleteError = !_db.TryDelete<RentalContract>(c => c.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedItem?.Contract?.Id == id)
+        {
+            SelectedItem = null;
+            CancelDeleteExtension();
+            CancelExtension();
         }
+
+        CancelDeleteContract();
+        LoadContracts(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteContract()
     {
-        _contractToDelete = null;
+        _contractToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteContract = false;
     }
     
@@ -970,6 +1009,14 @@ public class ContractListViewModel : ViewModelBase
                 Extensions.Add(ext);
             }
         }
+
+        // An extension of a contract that is no longer loaded must not stay selected: it could be deleted.
+        // The property setter would close a pending confirmation.
+        if (_selectedExtension is { } selected)
+        {
+            _selectedExtension = Extensions.FirstOrDefault(e => e.Id == selected.Id);
+            OnPropertyChanged(nameof(SelectedExtension));
+        }
     }
 
     private void StartNewExtension()
@@ -988,6 +1035,7 @@ public class ContractListViewModel : ViewModelBase
         ExtensionEditFilePath = string.Empty;
         ExtensionEditFileContent = null;
         ExtensionEditNotes = null;
+        HasExtensionSaveError = false;
         IsEditingExtension = true;
     }
 
@@ -1006,6 +1054,7 @@ public class ContractListViewModel : ViewModelBase
         ExtensionEditFilePath = _editingExtension.FilePath ?? string.Empty;
         ExtensionEditFileContent = _editingExtension.FileContent;
         ExtensionEditNotes = _editingExtension.Notes;
+        HasExtensionSaveError = false;
         IsEditingExtension = true;
     }
 
@@ -1051,7 +1100,9 @@ public class ContractListViewModel : ViewModelBase
             _editingExtension.Notes = ExtensionEditNotes?.Trim();
         }
 
-        _db.SaveChanges();
+        HasExtensionSaveError = !_db.TrySaveChanges();
+        if (HasExtensionSaveError) return;
+
         LoadExtensions();
         CancelExtension();
         LoadContracts(_currentPropertyId); // Reload to update EndDate if it's derived from extensions visually (for later)
@@ -1062,6 +1113,7 @@ public class ContractListViewModel : ViewModelBase
         _editingExtension = null;
         ExtensionEditFilePath = string.Empty;
         ExtensionEditFileContent = null;
+        HasExtensionSaveError = false;
         IsEditingExtension = false;
     }
 
@@ -1072,26 +1124,43 @@ public class ContractListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteExtension, value);
     }
 
+    private bool _hasExtensionDeleteError;
+    /// <summary>True when the deletion of the extension failed. The confirmation stays open to try again.</summary>
+    public bool HasExtensionDeleteError
+    {
+        get => _hasExtensionDeleteError;
+        private set => SetProperty(ref _hasExtensionDeleteError, value);
+    }
+
+    // SelectedExtension is not enough: reloading the list sets it to null.
+    private int? _extensionToDeleteId;
+
     private void DeleteExtension()
     {
         if (SelectedExtension == null) return;
+        _extensionToDeleteId = SelectedExtension.Id;
+        HasExtensionDeleteError = false;
         IsConfirmingDeleteExtension = true;
     }
 
     private void ConfirmDeleteExtension()
     {
-        if (SelectedExtension == null) return;
+        if (_extensionToDeleteId is not int id) return;
 
-        if (_editingExtension?.Id == SelectedExtension.Id) CancelExtension();
-        _db.RentalContractExtensions.Remove(SelectedExtension);
-        _db.SaveChanges();
-        IsConfirmingDeleteExtension = false;
+        HasExtensionDeleteError = !_db.TryDelete<RentalContractExtension>(e => e.Id == id);
+        if (HasExtensionDeleteError) return;
+
+        if (_editingExtension?.Id == id) CancelExtension();
+        CancelDeleteExtension();
         LoadExtensions();
         LoadContracts(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteExtension()
     {
+        _extensionToDeleteId = null;
+        HasExtensionDeleteError = false;
         IsConfirmingDeleteExtension = false;
     }
 

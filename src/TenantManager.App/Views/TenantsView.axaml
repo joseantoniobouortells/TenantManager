@@ -45,6 +45,12 @@
                            FontWeight="SemiBold"
                            TextWrapping="Wrap"
                            IsVisible="{Binding TenantList.IsFormFromAnotherProperty}" />
+                <TextBlock Text="{DynamicResource SaveFailedNotice}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding TenantList.HasSaveError}" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                     <Button Content="{DynamicResource CancelButton}" Command="{Binding TenantList.CancelEditCommand}" Classes="Action" />
                     <Button Content="{DynamicResource SaveTenantButton}" Command="{Binding TenantList.SaveTenantCommand}" Classes="Primary" />
@@ -94,13 +100,20 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Width="320"
-                    Height="160"
+                    MinHeight="160"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="20">
                 <StackPanel Spacing="16" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource ConfirmDeleteTitle}" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center" />
                     <TextBlock Text="{DynamicResource CannotUndoMsg}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding TenantList.HasDeleteError}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <Button Content="{DynamicResource ConfirmButton}" Command="{Binding TenantList.ConfirmDeleteTenantCommand}" Classes="Primary" Background="{DynamicResource DangerBrush}" />
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding TenantList.CancelDeleteTenantCommand}" Classes="Action" />

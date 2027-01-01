@@ -62,6 +62,8 @@ Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-in
 - **Listas:** búsqueda, filtro y orden se aplican en memoria sobre una copia (`_allPayments`, `_allInvoices`…).
 - **Selección:** recargar una lista de Avalonia con `Clear()` borra la selección. Guarda el identificador y vuelve a seleccionar si el formulario debe seguir abierto. Al terminar de editar un contrato, pon `SelectedItem = null`. Si vuelves a seleccionar con un formulario abierto, asigna el campo y notifica: la propiedad lo abriría otra vez y perdería lo escrito.
 - **Formularios abiertos:** cambiar de pestaña o de vivienda recarga todas las listas. En Habitaciones, Garajes, Inquilinos y Contratos, con sus prórrogas, el formulario se conserva como en Gastos y Pagos: se enlaza con el registro recargado y solo se guarda en la vivienda en la que se abrió (`_formPropertyId`). Comprueba la vivienda antes de la primera escritura. Los desplegables del contrato salen de la vivienda del formulario. Una sección nueva debe hacer lo mismo.
+- **Guardados que fallan:** guarda con `TrySaveChanges` y borra con `TryDelete` (`SafeSaveExtensions`), nunca con `SaveChanges` directo. Si la base rechaza el cambio, deshacen lo pendiente sin dejar de seguir las filas de la lista ni el registro en edición. No lo sustituyas por `ChangeTracker.Clear()`: reintentar no guardaría nada. El formulario sigue abierto con sus valores, así que el guardado no debe modificar los campos `Edit…`. Los avisos son indicadores (`HasSaveError`, `HasDeleteError`…). Pagos guarda con su propio código, porque además comprueba el registro en la misma transacción.
+- **Confirmación de borrado:** recuerda el identificador, no el registro. Sigue abierta al recargar la misma vivienda, aunque la lista ponga la selección a `null`, y si el borrado falla; se cierra sin borrar al cambiar de vivienda o seleccionar otra fila. Viviendas no se recarga con las demás secciones: `MainViewModel.RefreshAll` le comunica la vivienda activa con `SetActiveProperty`, que solo cierra la confirmación si cambia el identificador. Solo puede quedar seleccionada, y borrarse, una prórroga del contrato cargado.
 - **CSV** (`Core/Services/Export`): exporta las filas visibles con sus filtros y su orden. En Pagos, solo los guardados. Sin identificadores, notas ni rutas. Un texto que empieza por `=`, `+`, `-` o `@` lleva un apóstrofo delante. El formato no depende del sistema.
 
 Especificaciones: `csv-export`, `ui-refactor`.
@@ -162,8 +164,7 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 ## Pendiente conocido
 
 - `PaymentStatusLocalizerConverter.cs` no se usa y se puede borrar.
-- Una confirmación de borrado sin responder sigue abierta al cambiar de vivienda.
+- El borrado de Pagos no está protegido: usa `SaveChanges` directo sobre el registro de la lista, que puede fallar tras una recarga, y su confirmación sigue abierta al cambiar de vivienda.
 - Un contrato nuevo hereda el día de pago (`EditPaymentDay`) del último contrato abierto.
 - Activar o desactivar otra vivienda cierra el formulario de Viviendas y pierde lo escrito.
 - Guardar o cancelar un contrato cierra sin avisar su formulario de prórroga abierto.
-- En Viviendas, Habitaciones, Garajes, Inquilinos, Contratos (con prórrogas) y Gastos (con categorías), si falla `SaveChanges` al guardar, lo no guardado sigue en el contexto hasta la siguiente recarga: lo puede grabar la acción siguiente, aunque se cancele el formulario, y reintentar un alta puede duplicarla. Pagos lo evita con `RestoreEditedPayment`.

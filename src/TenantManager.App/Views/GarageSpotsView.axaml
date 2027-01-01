@@ -16,6 +16,16 @@
             </StackPanel>
         </Grid>
 
+        <!-- Outside the form: the active switch of a row can also fail. -->
+        <TextBlock DockPanel.Dock="Top"
+                   Text="{DynamicResource SaveFailedNotice}"
+                   Foreground="{DynamicResource DangerBrush}"
+                   FontSize="12"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap"
+                   Margin="0 0 0 16"
+                   IsVisible="{Binding GarageSpotList.HasSaveError}" />
+
         <Grid>
             <!-- GarageSpots List & Editing -->
             <DockPanel Margin="0">
@@ -96,13 +106,20 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Width="320"
-                    Height="160"
+                    MinHeight="160"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="20">
                 <StackPanel Spacing="16" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource ConfirmDeleteTitle}" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center" />
                     <TextBlock Text="{DynamicResource CannotUndoMsg}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding GarageSpotList.HasDeleteError}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <Button Content="{DynamicResource ConfirmButton}" Command="{Binding GarageSpotList.ConfirmDeleteGarageSpotCommand}" Classes="Primary" Background="{DynamicResource DangerBrush}" />
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding GarageSpotList.CancelDeleteGarageSpotCommand}" Classes="Action" />

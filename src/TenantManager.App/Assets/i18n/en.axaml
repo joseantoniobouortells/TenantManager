@@ -220,6 +220,9 @@
     <system:String x:Key="FormFromAnotherPropertyNotice">This form was opened in another property. Go back to it to save.</system:String>
     <system:String x:Key="EditedPaymentChangedNotice">This payment changed after you opened it, for example when a collected payment was registered, so it cannot be saved. Cancel and open it again to see the new data.</system:String>
     <system:String x:Key="PaymentSaveFailedNotice">The payment could not be saved. Try again.</system:String>
+    <system:String x:Key="SaveFailedNotice">The changes could not be saved. Try again.</system:String>
+    <system:String x:Key="DeleteFailedNotice">It could not be deleted. Try again.</system:String>
+    <system:String x:Key="CategoryDeleteFailedNotice">The category could not be deleted. Check that no contract uses it in its percentages.</system:String>
     <system:String x:Key="YearLabel">Year</system:String>
     <system:String x:Key="MonthLabel">Month</system:String>
     <system:String x:Key="PaidDateLabel">Paid Date (optional)</system:String>

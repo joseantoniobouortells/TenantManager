@@ -75,6 +75,7 @@ public class MainViewModel : ViewModelBase
     {
         if (SelectedProperty == null) return;
 
+        PropertyList.SetActiveProperty(SelectedProperty.Id);
         RoomList.LoadRooms(SelectedProperty.Id);
         GarageSpotList.LoadGarageSpots(SelectedProperty.Id);
         TenantList.LoadTenants(SelectedProperty.Id);

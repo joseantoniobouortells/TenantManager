@@ -58,8 +58,12 @@ public class TenantListViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedTenant, value))
             {
-                IsConfirmingDeleteTenant = false;
-                if (_selectedTenant != null) EditTenant();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedTenant != null)
+                {
+                    CancelDeleteTenant();
+                    EditTenant();
+                }
             }
         }
     }
@@ -122,8 +126,18 @@ public class TenantListViewModel : ViewModelBase
     public string NameSortIndicator => _sortColumn == "Name" ? (_sortAscending ? "▲" : "▼") : "";
     public string PhoneSortIndicator => _sortColumn == "Phone" ? (_sortAscending ? "▲" : "▼") : "";
 
+    private bool _hasSaveError;
+    /// <summary>True when the last save of the form failed.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
+    }
+
     public void LoadTenants(int propertyId)
     {
+        if (propertyId != _currentPropertyId) CancelDeleteTenant();
+
         _currentPropertyId = propertyId;
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
@@ -201,6 +215,7 @@ public class TenantListViewModel : ViewModelBase
         EditPhone = null;
         EditEmail = null;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -215,6 +230,7 @@ public class TenantListViewModel : ViewModelBase
         EditPhone = _editingTenant.Phone;
         EditEmail = _editingTenant.Email;
         EditNotes = _editingTenant.Notes;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -246,7 +262,9 @@ public class TenantListViewModel : ViewModelBase
             _editingTenant.Notes = EditNotes?.Trim();
         }
 
-        _db.SaveChanges();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
+
         LoadTenants(_currentPropertyId);
         CancelEdit();
     }
@@ -258,6 +276,7 @@ public class TenantListViewModel : ViewModelBase
         EditPhone = null;
         EditEmail = null;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = false;
     }
 
@@ -270,38 +289,48 @@ public class TenantListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteTenant, value);
     }
 
-    private Tenant? _tenantToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _tenantToDeleteId;
 
     private void DeleteTenant(object? param)
     {
         if (param is Tenant tenant)
         {
-            _tenantToDelete = tenant;
+            _tenantToDeleteId = tenant.Id;
+            HasDeleteError = false;
             IsConfirmingDeleteTenant = true;
         }
     }
 
     private void ConfirmDeleteTenant()
     {
-        if (_tenantToDelete != null)
+        if (_tenantToDeleteId is not int id) return;
+
+        HasDeleteError = !_db.TryDelete<Tenant>(t => t.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedTenant?.Id == id)
         {
-            _db.Tenants.Remove(_tenantToDelete);
-            _db.SaveChanges();
-            
-            if (SelectedTenant?.Id == _tenantToDelete.Id)
-            {
-                SelectedTenant = null;
-            }
-            
-            _tenantToDelete = null;
-            IsConfirmingDeleteTenant = false;
-            LoadTenants(_currentPropertyId);
+            SelectedTenant = null;
         }
+
+        CancelDeleteTenant();
+        LoadTenants(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteTenant()
     {
-        _tenantToDelete = null;
+        _tenantToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteTenant = false;
     }
 }

@@ -220,6 +220,9 @@
     <system:String x:Key="FormFromAnotherPropertyNotice">Este formulario se abrió en otra vivienda. Vuelve a ella para guardar.</system:String>
     <system:String x:Key="EditedPaymentChangedNotice">Este pago ha cambiado después de abrirlo, por ejemplo al registrar un cobro, y no se puede guardar. Cancela y vuelve a abrirlo para ver los datos nuevos.</system:String>
     <system:String x:Key="PaymentSaveFailedNotice">No se ha podido guardar el pago. Inténtalo de nuevo.</system:String>
+    <system:String x:Key="SaveFailedNotice">No se han podido guardar los cambios. Inténtalo de nuevo.</system:String>
+    <system:String x:Key="DeleteFailedNotice">No se ha podido eliminar. Inténtalo de nuevo.</system:String>
+    <system:String x:Key="CategoryDeleteFailedNotice">No se ha podido eliminar la categoría. Comprueba que no se usa en los porcentajes de ningún contrato.</system:String>
     <system:String x:Key="YearLabel">Año</system:String>
     <system:String x:Key="MonthLabel">Mes</system:String>
     <system:String x:Key="PaidDateLabel">Fecha de Pago (opcional)</system:String>

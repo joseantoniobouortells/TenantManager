@@ -57,8 +57,12 @@ public class RoomListViewModel : ViewModelBase
             if (SetProperty(ref _selectedRoom, value))
             {
                 OnPropertyChanged(nameof(HasSelectedRoom));
-                IsConfirmingDeleteRoom = false;
-                if (_selectedRoom != null) EditRoom();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedRoom != null)
+                {
+                    CancelDeleteRoom();
+                    EditRoom();
+                }
             }
         }
     }
@@ -102,8 +106,23 @@ public class RoomListViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
+    private bool _hasSaveError;
+    /// <summary>True when the last save failed, either of the form or of the active switch of a row.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
+    }
+
     public void LoadRooms(int propertyId)
     {
+        if (propertyId != _currentPropertyId)
+        {
+            CancelDeleteRoom();
+            // It may come from a row of the previous property, even with a form open.
+            HasSaveError = false;
+        }
+
         _currentPropertyId = propertyId;
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
@@ -128,6 +147,7 @@ public class RoomListViewModel : ViewModelBase
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -141,6 +161,7 @@ public class RoomListViewModel : ViewModelBase
         EditName = _editingRoom.Name;
         EditBaseRent = _editingRoom.BaseRent;
         EditNotes = _editingRoom.Notes;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -171,7 +192,9 @@ public class RoomListViewModel : ViewModelBase
             _editingRoom.Notes = EditNotes?.Trim();
         }
 
-        _db.SaveChanges();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
+
         LoadRooms(_currentPropertyId);
         CancelEdit();
     }
@@ -182,6 +205,7 @@ public class RoomListViewModel : ViewModelBase
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = false;
     }
 
@@ -190,7 +214,8 @@ public class RoomListViewModel : ViewModelBase
         if (parameter is Room room)
         {
             room.IsActive = !room.IsActive;
-            _db.SaveChanges();
+            HasSaveError = !_db.TrySaveChanges();
+            // Also after a failure: the switch of the row has already moved and must show the stored value.
             LoadRooms(_currentPropertyId);
         }
     }
@@ -202,38 +227,48 @@ public class RoomListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteRoom, value);
     }
 
-    private Room? _roomToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _roomToDeleteId;
 
     private void DeleteRoom(object? param)
     {
         if (param is Room room)
         {
-            _roomToDelete = room;
+            _roomToDeleteId = room.Id;
+            HasDeleteError = false;
             IsConfirmingDeleteRoom = true;
         }
     }
 
     private void ConfirmDeleteRoom()
     {
-        if (_roomToDelete != null)
+        if (_roomToDeleteId is not int id) return;
+
+        HasDeleteError = !_db.TryDelete<Room>(r => r.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedRoom?.Id == id)
         {
-            _db.Rooms.Remove(_roomToDelete);
-            _db.SaveChanges();
-            
-            if (SelectedRoom?.Id == _roomToDelete.Id)
-            {
-                SelectedRoom = null;
-            }
-            
-            _roomToDelete = null;
-            IsConfirmingDeleteRoom = false;
-            LoadRooms(_currentPropertyId);
+            SelectedRoom = null;
         }
+
+        CancelDeleteRoom();
+        LoadRooms(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteRoom()
     {
-        _roomToDelete = null;
+        _roomToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteRoom = false;
     }
 }
