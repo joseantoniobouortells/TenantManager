@@ -101,9 +101,10 @@ public static class BankImportPreviewService
             new[] { "ferreteria", "leroy", "fontanero", "cerrajero", "reparacion", "mantenimiento", "maintenance", "plumber", "bricomart" })
     };
 
+    // "euro" with digits on both sides is not matched complete, so "12 euros 50" is not read as 1250.
     private static readonly Regex TrailingCurrencyRegex = new(
-        @"(EUR|USD|GBP|CHF|€|\$|£)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"((?<!\d.*)EUROS?|EUROS?(?!.*\d)|EUR|USD|GBP|CHF|€|\$|£)",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
 
     private const string DottedDatePattern = @"(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:\d{4}|\d{2})";
 
@@ -237,9 +238,14 @@ public static class BankImportPreviewService
         {
             workbook = BankSpreadsheetReader.Read(fileName, contentBytes);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return BankImportPreviewResult.Failure("spreadsheet_parse_error", ex.Message, options.PropertyId, fileName);
+            // Fixed text: the one of an exception may contain paths or internal details.
+            return BankImportPreviewResult.Failure(
+                "spreadsheet_parse_error",
+                "The bank statement could not be read. Check that it is an .xlsx, .csv or .tsv file, that it opens correctly, that it has data and that it is not too large.",
+                options.PropertyId,
+                fileName);
         }
 
         var availableSheets = workbook.Sheets.Select(s => s.SheetName).ToList();
@@ -865,7 +871,7 @@ public static class BankImportPreviewService
         {
             currencyHint = curMatch.Value.ToUpperInvariant() switch
             {
-                "€" => "EUR",
+                "€" or "EURO" or "EUROS" => "EUR",
                 "$" => "USD",
                 "£" => "GBP",
                 var code => code
@@ -882,6 +888,8 @@ public static class BankImportPreviewService
 
         int lastDot = s.LastIndexOf('.');
         int lastComma = s.LastIndexOf(',');
+        // The sign after the number, as in "49,07-", is not one of its decimals.
+        int trailingSign = s.EndsWith('-') || s.EndsWith('+') ? 1 : 0;
 
         if (lastDot >= 0 && lastComma >= 0)
         {
@@ -898,7 +906,7 @@ public static class BankImportPreviewService
         }
         else if (lastComma >= 0)
         {
-            int digitsAfter = s.Length - lastComma - 1;
+            int digitsAfter = s.Length - lastComma - 1 - trailingSign;
             int commaCount = s.Count(c => c == ',');
             if (commaCount == 1 && digitsAfter is >= 1 and <= 2)
                 s = s.Replace(',', '.');
@@ -909,7 +917,7 @@ public static class BankImportPreviewService
         {
             int dotCount = s.Count(c => c == '.');
             int digitsAfter = s.Length - lastDot - 1;
-            if (dotCount > 1 || (digitsAfter == 3 && s.Length > 4))
+            if (dotCount > 1 || (digitsAfter == 3 && trailingSign == 0 && s.Length > 4))
                 s = s.Replace(".", string.Empty);
         }
 

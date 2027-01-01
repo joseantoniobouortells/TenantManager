@@ -1462,6 +1462,398 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
         Assert.Equal(before, DbHash());
     }
 
+    // ---- Section 4: unknown text in the amount or currency cell ----
+
+    private void AssertUnrecognisedCurrency(byte[] content)
+    {
+        var fingerprint = Fingerprints(Preview(content)).Single();
+        var before = DbHash();
+
+        var error = Error(Statement(content, Rows(fingerprint)), "invalid_rows");
+
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("proposal").ValueKind);
+        var issue = Assert.Single(error.GetProperty("rowIssues").EnumerateArray());
+        Assert.Equal("other_currency", Str(issue, "code"));
+        Assert.Matches("(?i)(not (be )?recogni[sz]ed|unrecogni[sz]ed)", Str(issue, "message"));
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [CombinatorialAmounts("49,07 rublos rusos", "-49,07 rublos rusos", "49,07 lei rumanos", "-49,07 lei rumanos",
+        "49,07 XYZ", "-49,07 XYZ", "49,07 eurosur", "-49,07 eurosur", "49,07 neuros", "-49,07 neuros")]
+    public void Unknown_text_in_the_amount_cell_is_an_unrecognised_currency(string amount, bool currencyColumn)
+    {
+        AssertUnrecognisedCurrency(currencyColumn
+            ? Utf8(Header, $"02/12/2026;Cargo Lira;{amount};EUR")
+            : Utf8("Fecha;Concepto;Importe", $"02/12/2026;Cargo Lira;{amount}"));
+    }
+
+    [Theory]
+    [CombinatorialAmounts("49,07 rublos rusos", "49,07 lei rumanos", "49,07 XYZ", "49,07 eurosur", "49,07 neuros")]
+    public void Unknown_text_in_the_charge_cell_is_an_unrecognised_currency(string amount, bool currencyColumn)
+    {
+        AssertUnrecognisedCurrency(currencyColumn
+            ? Utf8(SplitHeader, $"02/12/2026;Cargo Lira;{amount};;EUR")
+            : Utf8("Fecha;Concepto;Cargo;Abono", $"02/12/2026;Cargo Lira;{amount};"));
+    }
+
+    /// <summary>Each cell, with and without the currency column, as separate cases.</summary>
+    private sealed class CombinatorialAmountsAttribute(params string[] amounts) : Xunit.Sdk.DataAttribute
+    {
+        public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) =>
+            amounts.SelectMany(a => new[] { new object[] { a, true }, new object[] { a, false } });
+    }
+
+    private void AssertRowRefused(byte[] content, string code)
+    {
+        var fingerprint = Fingerprints(Preview(content)).Single();
+        var before = DbHash();
+
+        var error = Error(Statement(content, Rows(fingerprint)), "invalid_rows");
+
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("proposal").ValueKind);
+        Assert.Equal(code, Str(Assert.Single(error.GetProperty("rowIssues").EnumerateArray()), "code"));
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [InlineData("-5.0E-2")]
+    [InlineData("-5.0000000000000003E-2")]
+    [InlineData("-4.9070000000000003E+1")]
+    public void An_Excel_number_in_scientific_notation_keeps_its_reason(string stored)
+    {
+        var content = ExpenseFixture.Xlsx(("02/12/2026", "Cargo Lira", stored, "EUR"));
+        var fingerprint = Fingerprints(Preview(content, "a.xlsx")).Single();
+        var before = DbHash();
+
+        var error = Error(Statement(content, Rows(fingerprint), "a.xlsx"), "invalid_rows");
+
+        Assert.Equal("invalid_amount", Str(Assert.Single(error.GetProperty("rowIssues").EnumerateArray()), "code"));
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [InlineData("-12.345")]
+    [InlineData("-1,234")]
+    public void An_ambiguous_number_without_text_keeps_its_reason(string amount)
+    {
+        AssertRowRefused(Utf8(Header, $"02/12/2026;Cargo Lira;{amount};EUR"), "invalid_amount");
+    }
+
+    [Theory]
+    [InlineData("Ingreso Nimbo", "+49,07 lei", "other_currency")]
+    [InlineData("Traspaso interno", "-49,07 lei", "internal_transfer")]
+    public void An_income_or_a_transfer_with_unknown_text_is_refused(string concept, string amount, string code)
+    {
+        AssertRowRefused(Utf8(Header, $"02/12/2026;{concept};{amount};EUR"), code);
+    }
+
+    [Theory]
+    [InlineData("lei")]
+    [InlineData("XYZ")]
+    [InlineData("rublos rusos")]
+    [InlineData("divisa local")]
+    public void Unknown_text_in_the_currency_cell_is_an_unrecognised_currency(string currency)
+    {
+        AssertUnrecognisedCurrency(Utf8(Header, $"02/12/2026;Cargo Lira;-49,07;{currency}"));
+        AssertUnrecognisedCurrency(Utf8(SplitHeader, $"02/12/2026;Cargo Lira;49,07;;{currency}"));
+    }
+
+    private void AssertProposedTotal(byte[] content, decimal total)
+    {
+        var proposed = Ok(Statement(content, Rows(Fingerprints(Preview(content)).Single())));
+
+        Assert.Equal(total, proposed.GetProperty("total").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData("-49,07", "49.07")]
+    [InlineData("-49.07", "49.07")]
+    [InlineData("-49", "49")]
+    [InlineData("-49,07 €", "49.07")]
+    [InlineData("-49,07€", "49.07")]
+    [InlineData("-49,07 EUR", "49.07")]
+    [InlineData("-49,07 eur", "49.07")]
+    [InlineData("-49,07 euro", "49.07")]
+    [InlineData("-49,07 euros", "49.07")]
+    [InlineData("-49,07 Euros", "49.07")]
+    [InlineData("€ -49,07", "49.07")]
+    [InlineData("EUR -49,07", "49.07")]
+    [InlineData("(49,07)", "49.07")]
+    [InlineData("-1.234,56", "1234.56")]
+    [InlineData("-1,234.56", "1234.56")]
+    [InlineData("-1 234,56", "1234.56")]
+    [InlineData("-1\u00A0234,56 €", "1234.56")]
+    [InlineData("-1.234.567", "1234567")]
+    [InlineData("-1,234,567", "1234567")]
+    [InlineData("-1.234,56 euros", "1234.56")]
+    [InlineData("EUROS -49,07", "49.07")]
+    [InlineData("-49,07euros", "49.07")]
+    public void An_amount_with_only_number_sign_and_euro_is_proposed(string amount, string expected)
+    {
+        var total = decimal.Parse(expected, CultureInfo.InvariantCulture);
+
+        AssertProposedTotal(Utf8(Header, $"02/12/2026;Cargo Lira;{amount};EUR"), total);
+        AssertProposedTotal(Utf8("Fecha;Concepto;Importe", $"02/12/2026;Cargo Lira;{amount}"), total);
+    }
+
+    [Theory]
+    [InlineData("49,07")]
+    [InlineData("49,07 €")]
+    [InlineData("49,07 EUR")]
+    [InlineData("49,07 euros")]
+    [InlineData("EUROS 49,07")]
+    [InlineData("49,07euros")]
+    public void A_charge_cell_with_only_number_and_euro_is_proposed(string amount)
+    {
+        AssertProposedTotal(Utf8(SplitHeader, $"02/12/2026;Cargo Lira;{amount};;EUR"), 49.07m);
+        AssertProposedTotal(Utf8("Fecha;Concepto;Cargo;Abono", $"02/12/2026;Cargo Lira;{amount};"), 49.07m);
+    }
+
+    [Fact]
+    public void A_charge_with_thousands_and_euros_is_proposed()
+    {
+        AssertProposedTotal(Utf8(SplitHeader, "02/12/2026;Cargo Lira;1.234,56 euros;;EUR"), 1234.56m);
+        AssertProposedTotal(Utf8("Fecha;Concepto;Cargo;Abono", "02/12/2026;Cargo Lira;1.234,56 euros;"), 1234.56m);
+    }
+
+    [Theory]
+    [InlineData("EUR")]
+    [InlineData("eur")]
+    [InlineData("€")]
+    [InlineData("euro")]
+    [InlineData("euros")]
+    [InlineData("Euro")]
+    [InlineData("  EUR  ")]
+    [InlineData("")]
+    public void A_currency_cell_that_says_euro_or_nothing_is_proposed(string currency)
+    {
+        AssertProposedTotal(Utf8(Header, $"02/12/2026;Cargo Lira;-49,07;{currency}"), 49.07m);
+    }
+
+    [Theory]
+    [InlineData("Recambios XYZ")]
+    [InlineData("Academia Lei Ficticia")]
+    [InlineData("Pago lei XYZ trimestre")]
+    [InlineData("Divisa local Nimbo")]
+    public void A_concept_or_another_cell_with_normal_text_is_proposed(string text)
+    {
+        AssertProposedTotal(Utf8(Header, $"02/12/2026;{text};-49,07;EUR"), 49.07m);
+        AssertProposedTotal(Utf8(Header + ";Columna X", $"02/12/2026;Cargo Lira;-49,07;EUR;{text}"), 49.07m);
+    }
+
+    // ---- The amount or charge cell is a single number ----
+
+    [Theory]
+    [InlineData("12 euros 50")]
+    [InlineData("1 euro 5")]
+    [InlineData("12 € 50")]
+    [InlineData("12€50")]
+    [InlineData("12 EUR 50")]
+    [InlineData("12 50")]
+    [InlineData("49, 07")]
+    [InlineData("1 23,45")]
+    [InlineData("1.234 567")]
+    [InlineData("49,07 %")]
+    [InlineData("0.123,45")]
+    public void A_cell_that_is_not_a_single_number_is_an_invalid_amount(string amount)
+    {
+        AssertRowRefused(Utf8("Fecha;Concepto;Importe", $"02/12/2026;Cargo Lira;-{amount}"), "invalid_amount");
+        AssertRowRefused(Utf8("Fecha;Concepto;Cargo;Abono", $"02/12/2026;Cargo Lira;{amount};"), "invalid_amount");
+    }
+
+    [Theory]
+    [InlineData("-1 234,56", "1234.56")]
+    [InlineData("-1\u00A0234,56", "1234.56")]
+    [InlineData("-1 234 567,89", "1234567.89")]
+    [InlineData("-1\u00A0234\u00A0567,89", "1234567.89")]
+    [InlineData("-1.234,56 €", "1234.56")]
+    [InlineData("-1,234.56", "1234.56")]
+    [InlineData("€ -49,07", "49.07")]
+    [InlineData("(49,07 €)", "49.07")]
+    [InlineData("49,07-", "49.07")]
+    public void A_single_negative_number_in_the_amount_column_is_proposed(string amount, string expected)
+    {
+        AssertProposedTotal(Utf8("Fecha;Concepto;Importe", $"02/12/2026;Cargo Lira;{amount}"),
+            decimal.Parse(expected, CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("1 234,56", "1234.56")]
+    [InlineData("1\u00A0234,56", "1234.56")]
+    [InlineData("1 234 567,89", "1234567.89")]
+    [InlineData("1\u00A0234\u00A0567,89", "1234567.89")]
+    [InlineData("1.234,56 €", "1234.56")]
+    [InlineData("1,234.56", "1234.56")]
+    [InlineData("€ 49,07", "49.07")]
+    [InlineData("(49,07 €)", "49.07")]
+    [InlineData("49,07-", "49.07")]
+    public void A_single_number_in_the_charge_column_is_proposed(string amount, string expected)
+    {
+        AssertProposedTotal(Utf8("Fecha;Concepto;Cargo;Abono", $"02/12/2026;Cargo Lira;{amount};"),
+            decimal.Parse(expected, CultureInfo.InvariantCulture));
+    }
+
+    // ---- The sign after the number in the amount column ----
+
+    [Theory]
+    [InlineData("49,07-", "49.07")]
+    [InlineData("49.07-", "49.07")]
+    [InlineData("49,07 -", "49.07")]
+    [InlineData("1.234,56-", "1234.56")]
+    [InlineData("49,07- €", "49.07")]
+    [InlineData("49,07 €-", "49.07")]
+    public void A_trailing_minus_is_proposed_by_the_exact_written_amount(string amount, string expected)
+    {
+        var total = decimal.Parse(expected, CultureInfo.InvariantCulture);
+
+        AssertProposedTotal(Utf8("Fecha;Concepto;Importe", $"02/12/2026;Cargo Lira;{amount}"), total);
+        AssertProposedTotal(Utf8(Header, $"02/12/2026;Cargo Lira;{amount};EUR"), total);
+    }
+
+    [Fact]
+    public void A_trailing_plus_in_the_amount_column_is_refused_as_income()
+    {
+        AssertRowRefused(Utf8("Fecha;Concepto;Importe", "02/12/2026;Cargo Lira;49,07+"), "income");
+        AssertRowRefused(Utf8(Header, "02/12/2026;Cargo Lira;49,07+;EUR"), "income");
+    }
+
+    // ---- Guarantee: a proposal never has an amount other than the written one ----
+
+    // What a person reads in each number. Null means doubtful: it must not be proposed at all.
+    private static readonly (string Text, decimal? Value)[] WrittenNumbers =
+    [
+        ("7", 7m), ("49", 49m), ("1234", 1234m), ("1234567", 1234567m),
+        ("49,07", 49.07m), ("49.07", 49.07m), ("49,5", 49.5m), ("0,05", 0.05m), ("1234,56", 1234.56m), ("1234.56", 1234.56m),
+        ("1.234", null), ("12.345", null), ("1.234.567", 1234567m), ("1.234,56", 1234.56m), ("1.234.567,89", 1234567.89m),
+        ("1,234", null), ("1,234,567", 1234567m), ("1,234.56", 1234.56m), ("1,234,567.89", 1234567.89m),
+        ("1 234", 1234m), ("1 234,56", 1234.56m), ("1 234.56", 1234.56m), ("1 234 567,89", 1234567.89m),
+        ("1\u00A0234,56", 1234.56m)
+    ];
+
+    // {0} is the number with its euro. Only a negative cell of the amount column is a charge.
+    private static readonly (string Format, bool Negative)[] Signs =
+    [
+        ("{0}", false), ("+{0}", false), ("{0}+", false),
+        ("-{0}", true), ("{0}-", true), ("- {0}", true), ("{0} -", true), ("({0})", true)
+    ];
+
+    private static readonly string[] Euros =
+        ["{0}", "€{0}", "€ {0}", "{0}€", "{0} €", "{0} EUR", "EUR {0}", "{0} euros"];
+
+    private static IEnumerable<(string Cell, decimal? Value, bool Negative)> WrittenCells()
+    {
+        foreach (var (format, negative) in Signs)
+        {
+            foreach (var (number, value) in WrittenNumbers)
+            {
+                foreach (var euro in Euros)
+                    yield return (string.Format(format, string.Format(euro, number)), value, negative);
+
+                // The currency between two digits is always doubtful.
+                if (number.Length < 2)
+                    continue;
+                foreach (var between in new[] { "€", " € ", " euros ", " EUR " })
+                    yield return (string.Format(format, number.Insert(1, between)), null, negative);
+            }
+        }
+    }
+
+    [Fact]
+    public void No_written_amount_is_ever_proposed_with_another_value()
+    {
+        const int batchSize = 200;
+        var cells = WrittenCells().ToList();
+        var failures = new List<string>();
+        var before = DbHash();
+
+        foreach (var chargeColumn in new[] { false, true })
+        {
+            foreach (var batch in cells.Chunk(batchSize))
+            {
+                var lines = batch.Select((c, i) => $"02/12/2026;Cargo Lira {i};{c.Cell}" + (chargeColumn ? ";" : string.Empty));
+                var content = Utf8(lines.Prepend(chargeColumn ? "Fecha;Concepto;Cargo;Abono" : "Fecha;Concepto;Importe").ToArray());
+                var fingerprints = Fingerprints(Preview(content));
+                Assert.Equal(batch.Length, fingerprints.Count);
+
+                string Propose(IEnumerable<string> selected) => Statement(content, JsonSerializer.Serialize(selected.Select(f =>
+                    new { rowFingerprint = f, categoryId = _f.PowerId, year = 2026, month = 12, acceptDuplicate = true })));
+
+                var answer = Json(Propose(fingerprints));
+                var refused = new HashSet<string>();
+                if (!answer.GetProperty("ok").GetBoolean())
+                {
+                    Assert.Equal("invalid_rows", Str(answer, "errorCode"));
+                    refused = answer.GetProperty("rowIssues").EnumerateArray().Select(i => Str(i, "rowFingerprint")).ToHashSet();
+                }
+
+                var accepted = fingerprints.Where(f => !refused.Contains(f)).ToList();
+                var amounts = accepted.Count == 0
+                    ? new Dictionary<string, decimal>()
+                    : Ok(Propose(accepted)).GetProperty("rows").EnumerateArray()
+                        .ToDictionary(r => Str(r, "rowFingerprint"), r => r.GetProperty("amount").GetDecimal());
+                Assert.Equal(accepted.Count, amounts.Count);
+
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    var (cell, value, negative) = batch[i];
+                    bool isCharge = chargeColumn || negative;
+                    decimal? readable = isCharge ? value : null;
+                    var column = chargeColumn ? "Cargo" : "Importe";
+
+                    if (amounts.TryGetValue(fingerprints[i], out var proposed))
+                    {
+                        if (proposed != readable)
+                            failures.Add($"{column} '{cell}': expected {readable?.ToString(CultureInfo.InvariantCulture) ?? "refusal"}, " +
+                                $"proposed {proposed.ToString(CultureInfo.InvariantCulture)}");
+                    }
+                    // The plain forms must be proposed, so the test cannot pass by refusing everything.
+                    else if (readable != null && (cell.StartsWith('-') || (chargeColumn && char.IsAsciiDigit(cell[0]) && char.IsAsciiDigit(cell[^1])))
+                        && !cell.Contains('€') && !cell.Contains('E') && !cell.Contains('e') && !cell.StartsWith("- ") && !cell.EndsWith('-'))
+                    {
+                        failures.Add($"{column} '{cell}': expected {readable.Value.ToString(CultureInfo.InvariantCulture)}, refused");
+                    }
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, $"{failures.Count} of {cells.Count * 2}:\n" + string.Join("\n", failures.Take(40)));
+        Assert.Equal(before, DbHash());
+    }
+
+    [Theory]
+    [InlineData("-49,07 XYZ")]
+    [InlineData("-49,07 rublos rusos")]
+    public void Unknown_text_in_the_amount_cell_next_to_a_charge_is_an_unrecognised_currency(string amount)
+    {
+        AssertUnrecognisedCurrency(Utf8("Fecha;Concepto;Importe;Cargo", $"02/12/2026;Cargo Lira;{amount};49,07"));
+    }
+
+    [Fact]
+    public void An_amount_and_a_charge_without_text_are_proposed_by_the_charge()
+    {
+        AssertProposedTotal(Utf8("Fecha;Concepto;Importe;Cargo", "02/12/2026;Cargo Lira;-49,07;49,07"), 49.07m);
+    }
+
+    // ---- Unreadable file ----
+
+    [Fact]
+    public void An_unreadable_file_gives_no_exception_text_in_the_preview_or_the_proposal()
+    {
+        var content = Encoding.UTF8.GetBytes("esto no es un xlsx");
+        var exceptionText = Assert.ThrowsAny<Exception>(() => BankSpreadsheetReader.Read("a.xlsx", content)).Message;
+
+        var preview = Error(Preview(content, "a.xlsx"), "spreadsheet_parse_error");
+        var proposal = Error(Statement(content, Rows("x"), "a.xlsx"), "invalid_rows");
+
+        foreach (var answer in new[] { preview, proposal })
+        {
+            Assert.DoesNotContain(exceptionText, answer.GetRawText());
+            Assert.DoesNotContain("Exception", answer.GetRawText());
+            Assert.DoesNotContain("Central Directory", answer.GetRawText());
+        }
+    }
+
     private static byte[] TwoSheets()
     {
         static string Cell(string reference, string value) =>

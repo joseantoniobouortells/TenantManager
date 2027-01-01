@@ -955,4 +955,131 @@ public class BankStatementImportPreviewTests : IDisposable
         Assert.False(preview2.DetectedColumns[5].IsAmbiguous);
         Assert.Contains("Confirmed as transaction currency", preview2.DetectedColumns[5].AmbiguityReason, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static BankImportPreviewResult PreviewWithoutDb(string fileName, byte[] content) =>
+        BankImportPreviewService.Preview(fileName, content, new BankImportPreviewOptions { PropertyId = 1 },
+            "Synthetic Flat A", Array.Empty<ExpenseCategory>(), Array.Empty<ExpenseInvoice>());
+
+    private static byte[] ZipWith(string entryName, string text)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(entryName).Open(), new UTF8Encoding(false));
+            writer.Write(text);
+        }
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Preview_ReadErrors_GiveOneFixedMessage_WithoutExceptionTextPathsOrTypeNames()
+    {
+        const string folder = "/ficticio/carpeta-nimbo/";
+        var cases = new (string FileName, byte[] Content)[]
+        {
+            (folder + "corrupt.xlsx", Encoding.UTF8.GetBytes("not a zip archive")),
+            (folder + "empty.csv", Array.Empty<byte>()),
+            (folder + "no-workbook.xlsx", ZipWith("other.xml", "<a/>")),
+            (folder + "bad-xml.xlsx", ZipWith("xl/workbook.xml", "<workbook><sheets>")),
+            (folder + "dtd.xlsx", ZipWith("xl/workbook.xml", "<!DOCTYPE a [<!ENTITY b \"c\">]><a>&b;</a>")),
+            (folder + "statement.pdf", Encoding.UTF8.GetBytes("text"))
+        };
+
+        var messages = cases.Select(c =>
+        {
+            var exception = Assert.ThrowsAny<Exception>(() => BankSpreadsheetReader.Read(c.FileName, c.Content));
+            var result = PreviewWithoutDb(c.FileName, c.Content);
+
+            Assert.False(result.Ok);
+            Assert.Equal("spreadsheet_parse_error", result.ErrorCode);
+            Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+            Assert.Contains("too large", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(exception.Message, result.ErrorMessage);
+            foreach (var leak in new[] { "Exception", "System.", "xl/", "/Users", "/private", "\\", c.FileName, "ficticio", "carpeta-nimbo" })
+                Assert.DoesNotContain(leak, result.ErrorMessage);
+            return result.ErrorMessage;
+        }).ToList();
+
+        Assert.Single(messages.Distinct());
+    }
+
+    [Fact]
+    public void Preview_AmountAndCreditWrittenWithEuros_AreReadAndClassified()
+    {
+        var signed = Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Importe\n02/12/2026;Cargo Lira;-1.234,56 euros\n03/12/2026;Movimiento Nimbo;49,07 euros\n");
+        var split = Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Cargo;Abono\n02/12/2026;Cargo Lira;1.234,56 euros;\n03/12/2026;Movimiento Nimbo;;49,07 euros\n");
+
+        foreach (var content in new[] { signed, split })
+        {
+            var rows = PreviewWithoutDb("a.csv", content).Rows;
+
+            Assert.Equal(2, rows.Count);
+            Assert.Equal(BankMovementClassification.CandidateExpense, rows[0].Classification);
+            Assert.Equal(-1234.56m, rows[0].SignedAmount);
+            Assert.Equal("EUR", rows[0].Currency);
+            Assert.False(rows[0].IsNonEur);
+            Assert.Equal(BankMovementClassification.IncomeOrCredit, rows[1].Classification);
+            Assert.Equal(49.07m, rows[1].SignedAmount);
+            Assert.Equal("EUR", rows[1].Currency);
+            Assert.False(rows[1].IsNonEur);
+        }
+    }
+
+    [Fact]
+    public void Preview_EurosBetweenDigits_GivesNoAmount()
+    {
+        var content = Encoding.UTF8.GetBytes("Fecha;Concepto;Importe\n02/12/2026;Cargo Lira;-12 euros 50\n");
+
+        var row = Assert.Single(PreviewWithoutDb("a.csv", content).Rows);
+
+        Assert.Null(row.SignedAmount);
+        Assert.Null(row.AbsoluteAmount);
+    }
+
+    // The tolerant preview joins the digits around the symbol; only the expense proposal refuses this cell.
+    [Fact]
+    public void Preview_EuroSymbolBetweenDigits_JoinsTheDigits()
+    {
+        var content = Encoding.UTF8.GetBytes("Fecha;Concepto;Importe\n02/12/2026;Cargo Lira;-12 € 50\n");
+
+        var row = Assert.Single(PreviewWithoutDb("a.csv", content).Rows);
+
+        Assert.Equal(-1250m, row.SignedAmount);
+        Assert.Equal("EUR", row.Currency);
+    }
+
+    [Theory]
+    [InlineData("49,07-", "-49.07")]
+    [InlineData("49.07-", "-49.07")]
+    [InlineData("49,07 -", "-49.07")]
+    [InlineData("49,07+", "49.07")]
+    [InlineData("1.234,56-", "-1234.56")]
+    public void Preview_SignAfterTheNumber_GivesTheWrittenSignedAmount(string amount, string expected)
+    {
+        var content = Encoding.UTF8.GetBytes($"Fecha;Concepto;Importe\n02/12/2026;Movimiento Lira;{amount}\n");
+        var value = decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture);
+
+        var row = Assert.Single(PreviewWithoutDb("a.csv", content).Rows);
+
+        Assert.Equal(value, row.SignedAmount);
+        Assert.Equal(Math.Abs(value), row.AbsoluteAmount);
+    }
+
+    /// <summary>A cell with text that is not a known currency gives no amount and keeps its raw text.</summary>
+    [Fact]
+    public void Preview_AmountWithUnknownCurrencyText_IsAmbiguousWithoutAmount()
+    {
+        var content = Encoding.UTF8.GetBytes("Fecha;Concepto;Importe\n02/12/2026;Cargo Lira;-49,07 rublos rusos\n");
+
+        var row = Assert.Single(PreviewWithoutDb("a.csv", content).Rows);
+
+        Assert.Equal(BankMovementClassification.Ambiguous, row.Classification);
+        Assert.Equal("EUR", row.Currency);
+        Assert.False(row.IsNonEur);
+        Assert.Null(row.SignedAmount);
+        Assert.Null(row.AbsoluteAmount);
+        Assert.Equal("-49,07 rublos rusos", row.RawAmount);
+    }
 }

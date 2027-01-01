@@ -67,13 +67,8 @@ internal sealed class ExpenseProposalBuilder
             Array.Empty<ExpenseInvoice>(),
             BankColumnMappingStore.LoadAll(_mappingsFilePath));
 
-        // The message of a parse error is the text of an exception, so it is not returned.
         if (!preview.Ok)
-        {
-            return Invalid(preview.ErrorCode == "spreadsheet_parse_error" || preview.ErrorMessage == null
-                ? "The statement could not be read."
-                : preview.ErrorMessage);
-        }
+            return Invalid(preview.ErrorMessage ?? "The statement could not be read.");
 
         var mappingProblem = CheckMapping(preview.AppliedMapping!, preview.DetectedColumns);
         if (mappingProblem != null)
@@ -108,7 +103,7 @@ internal sealed class ExpenseProposalBuilder
                 continue;
             }
 
-            var refusal = CheckStatementRow(fileRow);
+            var refusal = CheckStatementRow(fileRow, preview.AppliedMapping!);
             if (refusal != null)
             {
                 issues.Add(new(rowNumber, fingerprint, refusal.Value.Code, refusal.Value.Message));
@@ -292,7 +287,7 @@ internal sealed class ExpenseProposalBuilder
         }
     }
 
-    private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row)
+    private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row, BankColumnMapping mapping)
     {
         // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
         // the file are checked, because the mapping may leave out the one that says what the movement is.
@@ -303,6 +298,15 @@ internal sealed class ExpenseProposalBuilder
         var foreignCurrency = row.IsNonEur
             ? row.Currency
             : row.RawCells.Select(BankImportPreviewService.FindForeignCurrency).FirstOrDefault(c => c != null);
+        // The list of currencies is never complete, so any other text in the currency or amount cell is refused too.
+        // RawAmount is the debit cell when it has text, so the cell of a mapped amount column is checked apart.
+        var amountCell = mapping.AmountColumnIndex is int index && index >= 0 && index < row.RawCells.Count
+            ? row.RawCells[index]
+            : string.Empty;
+        bool isUnknownCurrency = row.IsNonEur
+            ? BankImportPreviewService.FindForeignCurrency(row.Currency) == null
+            : foreignCurrency == null &&
+              (StatementAmountReader.HasUnknownText(row.RawAmount) || StatementAmountReader.HasUnknownText(amountCell));
 
         if (classification == BankMovementClassification.InternalTransfer)
             return (ExpenseReasonCodes.InternalTransfer, "Internal transfers cannot be registered as expenses.");
@@ -310,6 +314,8 @@ internal sealed class ExpenseProposalBuilder
             return (ExpenseReasonCodes.Refund, "Refunds and reversals cannot be registered as expenses.");
         if (row.SignedAmount > 0m)
             return (ExpenseReasonCodes.Income, "Income cannot be registered as an expense.");
+        if (isUnknownCurrency)
+            return (ExpenseReasonCodes.OtherCurrency, "The currency of the row is not recognised; only EUR can be registered.");
         if (foreignCurrency != null)
             return (ExpenseReasonCodes.OtherCurrency, $"The row of the file has the currency {foreignCurrency}; only EUR can be registered.");
         if (row.SignedAmount is null or 0m)

@@ -79,6 +79,10 @@ A column mapping, sent or saved, can complete what the headers do not say, but n
 
 All the cells of each selected row are also checked, mapped or not. The row is refused if its text has the keywords of an internal transfer or a refund, or if a cell contains only a currency other than EUR, or an amount with it. Keywords match regardless of case, accents, repeated spaces and plural. The currency can be a code, a symbol (`US $`) or a name (`49,07 dólares`). A currency inside a longer text does not count.
 
+The cells of the mapped amount, charge and currency columns are stricter: the only currency they can contain is the euro (`€`, `EUR`, `euro` or `euros`). A charge with any other word in them, such as `49,07 XYZ` or `local currency`, is refused with `other_currency`, because the currency is not recognised. Internal transfers, refunds and income keep their own reason. Other symbols next to the amount, such as `49,07 %` or `49,07 *`, give `invalid_amount`.
+
+The sign and the euro can only go before or after the complete number. A space (normal or non-breaking) inside the number is only accepted as a thousands separator, as in `1 234,56`. `12 € 50`, `12 euros 50` and `12 50` give `invalid_amount`.
+
 The preview still shows its result. Limitations: a statement with positive charges in a column that is not recognised as a debit column cannot be registered from the file. Neither can a statement whose only amount column is signed and named `Cargo/Abono`, `Debe/Haber` or `Debit/Credit`, because that header counts as a credit column, nor a charge in EUR whose row also shows the original amount in another currency. In these cases, use `propose_single_expense`. A currency that appears only in the header, in the text above the table or in the number format of Excel is not detected.
 
 If `headerRowIndex` does not point to the real header row, the balance column is not recognised, and a negative balance could be taken as the amount of an expense. The user must check the amounts in the confirmation window before accepting.
