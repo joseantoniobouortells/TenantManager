@@ -498,12 +498,8 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
     public void Mapping_without_the_currency_column_must_not_register_a_USD_row_as_EUR()
     {
         var content = Utf8(Header, "02/12/2026;Servicio Nube;-45,00;USD");
-        const string mapping = """{"operationDateColumnIndex":0,"conceptColumnIndex":1,"amountColumnIndex":2}""";
-        var fingerprint = Fingerprints(Preview(content, mapping: mapping)).Single();
 
-        var text = Statement(content, Rows(fingerprint), mapping: mapping);
-
-        Error(text, "invalid_rows");
+        AssertMappingRejected(content, Mapping(amount: 2));
     }
 
     [Fact]
@@ -701,7 +697,7 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
     // ---- Section 4: rows that stay rejected whatever the client says about the columns ----
 
     /// <summary>The preview returns the last row, but proposing it is refused and nothing is written.</summary>
-    private void AssertLastRowRefused(byte[] content, string mapping, int? headerRowIndex, string? rowCode)
+    private void AssertLastRowRefused(byte[] content, string? mapping, int? headerRowIndex, string? rowCode)
     {
         var fingerprint = Fingerprints(Preview(content, headerRowIndex: headerRowIndex, mapping: mapping)).Last();
         var before = DbHash();
@@ -768,6 +764,49 @@ public class ExpenseRegistrationMcpToolsTests : IDisposable
 
         AssertLastRowRefused(content, Mapping(amount: 2, currency: 3, debitIsNegative: false), headerRowIndex: null,
             rowCode: null);
+    }
+
+    // ---- Section 4: cells that the automatic mapping does not use ----
+
+    /// <summary>The automatic mapping of the preview reads some columns, and none of them is the given one.</summary>
+    private void AssertColumnNotMapped(byte[] content, int columnIndex)
+    {
+        var mapped = Json(Preview(content)).GetProperty("appliedMapping").EnumerateObject()
+            .Where(p => p.Name.EndsWith("ColumnIndex", StringComparison.Ordinal) && p.Value.ValueKind == JsonValueKind.Number)
+            .Select(p => p.Value.GetInt32())
+            .ToList();
+
+        Assert.NotEmpty(mapped);
+        Assert.DoesNotContain(columnIndex, mapped);
+    }
+
+    [Theory]
+    [InlineData(Header + ";Columna X", "Traspaso interno", "internal_transfer")]
+    [InlineData(Header + ";Columna X", "Devolución recibo", "refund")]
+    [InlineData(Header + ";Columna X", "USD", "other_currency")]
+    [InlineData(Header + ";Columna X", "12,07 £", "other_currency")]
+    [InlineData(Header, "Traspaso interno", "internal_transfer")] // a cell beyond the last header
+    public void An_unmapped_cell_that_reveals_the_movement_refuses_the_row(string header, string cell, string code)
+    {
+        var content = Utf8(header, $"02/12/2026;Cargo Lira;-45,13;EUR;{cell}");
+        AssertColumnNotMapped(content, 4);
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, code);
+    }
+
+    [Fact]
+    public void A_EUR_charge_showing_its_original_amount_is_refused_as_a_row_and_proposed_as_a_single_expense()
+    {
+        var content = Utf8(Header + ";Columna X", "02/12/2026;Servicio Nube;-45,13;EUR;-49,07 USD");
+        AssertColumnNotMapped(content, 4);
+
+        AssertLastRowRefused(content, mapping: null, headerRowIndex: null, "other_currency");
+
+        var before = DbHash();
+        var proposed = Ok(Single(45.13m, "Servicio Nube"));
+        Assert.Equal("single", Str(proposed, "source"));
+        Assert.Equal(45.13m, proposed.GetProperty("total").GetDecimal());
+        Assert.Equal(before, DbHash());
     }
 
     // ---- Section 4: ordinary charges are not refused ----
