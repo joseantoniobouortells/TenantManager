@@ -38,6 +38,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private string _editFilePath = string.Empty;
     private byte[]? _editFileContent;
     private int _currentPropertyId;
+    private int _formPropertyId;
     private bool _hasExportError;
 
     public ExpenseInvoiceListViewModel() : this(new AppDbContext())
@@ -241,8 +242,11 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         _db.ChangeTracker.Clear();
         
         var categories = _db.ExpenseCategories.OrderBy(c => c.Name).ToList();
+        // Clearing the list makes the ComboBox set EditCategory to null, so the choice is kept and restored.
+        var editCategoryId = EditCategory?.Id;
         AvailableCategories.Clear();
         foreach (var c in categories) AvailableCategories.Add(c);
+        EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == editCategoryId);
 
         // Update filters
         FilterCategories.Clear();
@@ -251,7 +255,12 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         SelectedFilterCategory = FilterCategories.FirstOrDefault();
 
         _allInvoices = _db.ExpenseInvoices.Where(i => i.PropertyId == propertyId).ToList();
-        
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another expense.
+        if (_editingInvoice != null)
+            _editingInvoice = _allInvoices.FirstOrDefault(i => i.Id == _editingInvoice.Id) ?? _editingInvoice;
+
         FilterYears.Clear();
         FilterYears.Add("Todos los años");
         var distinctYears = _allInvoices.Select(i => i.Year).Distinct().OrderByDescending(y => y).ToList();
@@ -274,7 +283,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     /// <summary>
     /// Adds to the list the expenses saved by another AppDbContext. Unlike <see cref="LoadInvoices"/>, it keeps the
-    /// tracked entities, the selection, the filters and the category lists, so an edit in progress is not lost.
+    /// tracked entities, the selection, the filters and the category lists.
     /// </summary>
     public void AddNewInvoices(int propertyId)
     {
@@ -411,6 +420,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private void StartNewInvoice()
     {
         _editingInvoice = null;
+        _formPropertyId = _currentPropertyId;
         EditConcept = string.Empty;
         EditCategory = AvailableCategories.FirstOrDefault();
         IsManagingCategory = false;
@@ -430,6 +440,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         if (SelectedInvoice == null) return;
 
         _editingInvoice = SelectedInvoice;
+        _formPropertyId = _editingInvoice.PropertyId;
         EditConcept = _editingInvoice.Concept;
         EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == _editingInvoice.CategoryId);
         IsManagingCategory = false;
@@ -557,6 +568,9 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void SaveInvoice()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (EditAmount < 0 || EditCategory == null || string.IsNullOrWhiteSpace(EditConcept))
             return;
             

@@ -51,7 +51,8 @@ Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-in
 ## Gastos
 
 - El concepto es texto libre; la categoría es una entidad. `IsChargeableToTenant` decide si se repercute.
-- Para mostrar gastos recién registrados, usa `AddNewInvoices`. `LoadInvoices` vacía el seguimiento de EF Core y el gasto que se está editando dejaría de guardarse.
+- Para mostrar gastos recién registrados, usa `AddNewInvoices`, que conserva la selección y los filtros. `LoadInvoices`, que se ejecuta en cada cambio de pestaña o de vivienda, restablece la selección y los filtros de categoría y año, no la búsqueda ni el orden, y vacía el seguimiento de EF Core. Respeta el formulario abierto: enlaza el gasto en edición con el registro recargado y restaura la categoría elegida. Si el gasto ya no existe, guardar no crea otro.
+- El formulario pertenece a la vivienda en la que se abrió. Con otra vivienda cargada, «Guardar» no escribe, no avisa y deja el formulario abierto; al volver a la original se guarda con normalidad.
 
 ## Panel, listas y exportación
 
@@ -145,4 +146,3 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 ## Pendiente conocido
 
 - `PaymentStatusLocalizerConverter.cs` no se usa y se puede borrar.
-- Cambiar de pestaña mientras se edita un gasto puede hacer que se pierdan los cambios al guardar. Sin reproducir.
