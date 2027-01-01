@@ -11,6 +11,7 @@ using Xunit;
 
 namespace TenantManager.Tests;
 
+[Collection("SettingsFile")]
 public class SemanticQueryPlannerTests
 {
     private class MockPlannerHttpMessageHandler : HttpMessageHandler

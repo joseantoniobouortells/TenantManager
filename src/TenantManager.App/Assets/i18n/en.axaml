@@ -221,6 +221,8 @@
     <system:String x:Key="MonthLabel">Month</system:String>
     <system:String x:Key="PaidDateLabel">Paid Date (optional)</system:String>
     <system:String x:Key="PaidDateHeader">Paid Date</system:String>
+    <system:String x:Key="PaymentPaidStatusText">Paid</system:String>
+    <system:String x:Key="PaymentPartialStatusText">Partial</system:String>
     <system:String x:Key="ExpectedAmountLabel">Expected Amount</system:String>
     <system:String x:Key="PaidAmountLabel">Paid Amount</system:String>
     <system:String x:Key="ExpectedHeader">Expected</system:String>

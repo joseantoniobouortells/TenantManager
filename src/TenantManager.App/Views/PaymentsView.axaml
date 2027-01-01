@@ -229,7 +229,8 @@
                             <TextBlock Grid.Column="3" Text="{Binding Payment.ExpectedRentAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="4" Text="{Binding Payment.ExpectedExpenseAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="5" Text="{Binding Payment.PaidAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="6" Text="{Binding Payment.Status, Converter={StaticResource PaymentStatusConverter}}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="6" Text="{DynamicResource PaymentPaidStatusText}" IsVisible="{Binding IsPaid}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="6" Text="{DynamicResource PaymentPartialStatusText}" IsVisible="{Binding IsPartial}" VerticalAlignment="Center" FontWeight="SemiBold" />
                             <TextBlock Grid.Column="7" Text="{Binding Payment.PaidDate, StringFormat='{}{0:d}'}" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <Button Command="{Binding $parent[UserControl].DataContext.PaymentList.ExplainHistoricalPaymentCommand}"

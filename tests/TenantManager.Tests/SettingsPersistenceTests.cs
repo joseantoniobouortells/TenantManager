@@ -8,7 +8,9 @@ using Xunit;
 
 namespace TenantManager.Tests;
 
-// SettingsPersistence.SettingsFilePath es estática: estas pruebas no corren en paralelo con ninguna otra.
+// SettingsPersistence.SettingsFilePath es estática. Toda clase que la cambie, o que lea o escriba el
+// archivo de ajustes (también a través de LocalAiClient, AiQueryService o un ViewModel), debe estar en
+// esta colección: sus pruebas no corren a la vez entre sí ni con ninguna otra.
 [CollectionDefinition("SettingsFile", DisableParallelization = true)]
 public class SettingsFileCollection
 {

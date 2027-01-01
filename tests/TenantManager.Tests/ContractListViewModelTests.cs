@@ -9,6 +9,7 @@ using Xunit;
 
 namespace TenantManager.Tests;
 
+[Collection("SettingsFile")]
 public class ContractListViewModelTests : IDisposable
 {
     private readonly SqliteConnection _connection;

@@ -370,3 +370,6 @@
     - *Contenido:* Las filas de `Payments` o `Invoices`, con sus filtros y su orden. En Pagos solo se exportan los pagos guardados, no las cuotas pendientes calculadas, que forman otra sección y no siguen el buscador. Nunca se exportan identificadores, notas ni rutas.
     - *Formato:* No depende de la cultura del sistema. El texto que empieza por `=`, `+`, `-` o `@`, también tras espacios o caracteres invisibles, lleva un apóstrofo delante; los importes no.
     - *Escritura:* `WriteToAsync` vacía el archivo antes de escribir, para que no queden restos al sobrescribir. Si falla, la vista muestra `ExportCsvError`.
+136. **Estado de los Pagos en el Idioma Activo (P-039, 01-01-2027):**
+    - *Decisión:* La lista de Pagos elige el texto con `DynamicResource` según `PaymentDisplayItem.IsPaid` e `IsPartial`, como en la entrada 134. La vista ya no usa `PaymentStatusLocalizerConverter`, porque un converter no se vuelve a evaluar al cambiar de idioma; el archivo queda sin uso y pendiente de borrar. Un valor nuevo de `PaymentStatus` necesita su indicador, su texto en la vista y su clave en ambos idiomas.
+    - *Claves:* `PaymentPaidStatusText` y `PaymentPartialStatusText`, en singular y con los mismos textos que el CSV. `PaidStatus` y `PartialStatus` están en plural y son del Panel.

@@ -1,11 +1,27 @@
+using System;
+using System.IO;
 using System.Linq;
+using TenantManager.App.Data;
 using TenantManager.App.ViewModels;
 using Xunit;
 
 namespace TenantManager.Tests;
 
-public class AssistantViewModelTests
+[Collection("SettingsFile")]
+public class AssistantViewModelTests : IDisposable
 {
+    private readonly string? _previousSettingsPath;
+
+    // Ruta a un archivo que no existe: ajustes por defecto, con la IA desactivada. Así el envío termina
+    // dentro de la prueba, sin red y sin dejar en segundo plano una tarea que use el archivo de ajustes.
+    public AssistantViewModelTests()
+    {
+        _previousSettingsPath = SettingsPersistence.SettingsFilePath;
+        SettingsPersistence.SettingsFilePath = Path.Combine(Path.GetTempPath(), "tm-assistant-" + Guid.NewGuid().ToString("N") + ".json");
+    }
+
+    public void Dispose() => SettingsPersistence.SettingsFilePath = _previousSettingsPath;
+
     [Fact]
     public void ChatMessageViewModel_IdentifiesUserRoleCorrectly()
     {
@@ -38,9 +54,7 @@ public class AssistantViewModelTests
         vm.InputText = "Test message";
         Assert.True(vm.SendCommand.CanExecute(null));
         
-        // Disable AI to avoid network calls, we just want to test local state machine
-        // Actually, SettingsPersistence loads real settings, so IsAiEnabled depends on environment.
-        // We can just execute and wait for task.
+        // AI is disabled (see constructor): no network calls, we just want to test local state machine.
         vm.SendCommand.Execute(null);
 
         // Even with AI disabled, it should append the user message and fire scroll requested.

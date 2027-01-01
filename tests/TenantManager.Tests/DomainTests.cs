@@ -5,6 +5,7 @@ using TenantManager.App.Domain;
 
 namespace TenantManager.Tests;
 
+[Collection("SettingsFile")]
 public class DomainTests : IDisposable
 {
     private readonly SqliteConnection _connection;

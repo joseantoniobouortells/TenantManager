@@ -10,6 +10,7 @@ using TenantManager.Core.Services.Payments;
 
 namespace TenantManager.Tests;
 
+[Collection("SettingsFile")]
 public class ChargeExplanationTests : IDisposable
 {
     private readonly SqliteConnection _connection;

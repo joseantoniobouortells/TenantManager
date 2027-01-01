@@ -16,6 +16,8 @@ public class PaymentDisplayItem
     public string TenantName { get; set; } = string.Empty;
     /// <summary>True when TenantName shows the internal id because the tenant no longer exists.</summary>
     public bool IsTenantUnknown { get; init; }
+    public bool IsPaid => Payment.Status == PaymentStatus.Paid;
+    public bool IsPartial => Payment.Status == PaymentStatus.Partial;
 }
 
 public class MonthlyPaymentListViewModel : ViewModelBase
