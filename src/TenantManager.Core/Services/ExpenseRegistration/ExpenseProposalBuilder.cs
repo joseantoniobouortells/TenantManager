@@ -342,17 +342,73 @@ internal sealed class ExpenseProposalBuilder
     }
 
     /// <summary>
-    /// Mapped charge columns with positive and negative amounts in the file: the negative ones are refunds. If all have the
-    /// same sign, all are charges. A charge column can also be mapped as the amount.
+    /// Mapped charge columns with positive and negative amounts in the file, with the sign that most of their rows have:
+    /// 1, -1, or 0 if there are as many of each. That sign holds the charges and the other one, the refunds. Columns with
+    /// a single sign are not included: all their amounts are charges. A charge column can also be mapped as the amount.
     /// </summary>
-    private static HashSet<int> FindMixedChargeColumns(
-        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows) =>
-        columns
-            .Where(c => IsChargeColumn(c) &&
-                (c.ColumnIndex == mapping.DebitColumnIndex || c.ColumnIndex == mapping.AmountColumnIndex))
-            .Select(c => c.ColumnIndex)
-            .Where(index => rows.Any(r => ReadSignedCell(r, index) > 0m) && rows.Any(r => ReadSignedCell(r, index) < 0m))
-            .ToHashSet();
+    private static Dictionary<int, int> FindMixedChargeColumns(
+        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows)
+    {
+        var majoritySigns = new Dictionary<int, int>();
+        foreach (var column in columns.Where(IsChargeColumn))
+        {
+            int index = column.ColumnIndex;
+            if (index != mapping.DebitColumnIndex && index != mapping.AmountColumnIndex)
+                continue;
+
+            int positives = rows.Count(r => ReadSignedCell(r, index) > 0m);
+            int negatives = rows.Count(r => ReadSignedCell(r, index) < 0m);
+            if (positives > 0 && negatives > 0)
+                majoritySigns[index] = Math.Sign(positives - negatives);
+        }
+        return majoritySigns;
+    }
+
+    /// <summary>Refuses the amounts of a charge column with both signs that are not charges, or that could be refunds.</summary>
+    private static (string Code, string Message)? CheckMixedChargeColumn(
+        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int> mixedChargeColumns)
+    {
+        // The preview takes a charge from the debit cell and, only if it is empty, from the amount cell.
+        var chargeColumn = string.IsNullOrWhiteSpace(row.RawCells.ElementAtOrDefault(mapping.DebitColumnIndex ?? -1))
+            ? mapping.AmountColumnIndex
+            : mapping.DebitColumnIndex;
+        if (row.SignedAmount is null or 0m || !mixedChargeColumns.TryGetValue(chargeColumn ?? -1, out int majoritySign))
+            return null;
+
+        int sign = Math.Sign(ReadSignedCell(row, chargeColumn) ?? 0m);
+        if (sign == 0)
+            return null;
+
+        bool isMappedAsAmount = chargeColumn != mapping.DebitColumnIndex;
+        // With positive charges in an amount column, its negative amounts are income whatever the majority is.
+        bool isNegativeIncome = isMappedAsAmount && !mapping.DebitIsNegative && sign < 0;
+
+        if (majoritySign == 0)
+        {
+            return (isNegativeIncome || (isMappedAsAmount && sign > 0) ? ExpenseReasonCodes.Income : ExpenseReasonCodes.Refund,
+                "The charge column has as many positive as negative amounts, so it is not possible to know which ones are charges " +
+                "and none can be registered from the file. Use propose_single_expense for the charges that the user confirms.");
+        }
+
+        if (isNegativeIncome)
+            return null;
+
+        if (sign != majoritySign)
+        {
+            return (ExpenseReasonCodes.Refund,
+                $"Most amounts of the charge column are {(majoritySign > 0 ? "positive" : "negative")}, so this " +
+                $"{(sign > 0 ? "positive" : "negative")} amount is a refund and cannot be registered as an expense.");
+        }
+
+        if (isMappedAsAmount && mapping.DebitIsNegative && sign > 0)
+        {
+            return (ExpenseReasonCodes.Income,
+                "Most amounts of the charge column are positive, but the column mapping says that charges are negative, " +
+                "so no amount of this column can be registered with this mapping.");
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The detector only knows complete headers. "Cargo (EUR)" or "Débito" are unknown to it, but here they hold charges.
@@ -404,7 +460,7 @@ internal sealed class ExpenseProposalBuilder
             BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\p{S}\s]", " ")), "card");
 
     private static (string Code, string Message)? CheckStatementRow(
-        BankPreviewRow row, BankColumnMapping mapping, IReadOnlySet<int> mixedChargeColumns)
+        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int> mixedChargeColumns)
     {
         // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
         // the file are checked, because the mapping may leave out the one that says what the movement is.
@@ -429,18 +485,10 @@ internal sealed class ExpenseProposalBuilder
             return (ExpenseReasonCodes.InternalTransfer, "Internal transfers cannot be registered as expenses.");
         if (classification == BankMovementClassification.RefundOrReversal)
             return (ExpenseReasonCodes.Refund, "Refunds and reversals cannot be registered as expenses.");
+        if (CheckMixedChargeColumn(row, mapping, mixedChargeColumns) is { } mixedRefusal)
+            return mixedRefusal;
         if (row.SignedAmount > 0m)
             return (ExpenseReasonCodes.Income, "Income cannot be registered as an expense.");
-
-        // The preview takes a charge from the debit cell and, only if it is empty, from the amount cell.
-        var chargeColumn = string.IsNullOrWhiteSpace(row.RawCells.ElementAtOrDefault(mapping.DebitColumnIndex ?? -1))
-            ? mapping.AmountColumnIndex
-            : mapping.DebitColumnIndex;
-        if (row.SignedAmount < 0m && mixedChargeColumns.Contains(chargeColumn ?? -1) && ReadSignedCell(row, chargeColumn) < 0m)
-        {
-            return (ExpenseReasonCodes.Refund,
-                "The charge column has positive and negative amounts, so this negative amount is a refund and cannot be registered as an expense.");
-        }
 
         if (isUnknownCurrency)
             return (ExpenseReasonCodes.OtherCurrency, "The currency of the row is not recognised; only EUR can be registered.");
