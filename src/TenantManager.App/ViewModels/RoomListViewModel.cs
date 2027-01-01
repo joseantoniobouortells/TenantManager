@@ -17,6 +17,7 @@ public class RoomListViewModel : ViewModelBase
     private string? _editNotes;
     private bool _isEditing;
     private int _currentPropertyId;
+    private int _formPropertyId;
 
     public RoomListViewModel()
     {
@@ -85,14 +86,26 @@ public class RoomListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
     }
 
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
 
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+    }
 
     public void LoadRooms(int propertyId)
     {
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -101,11 +114,17 @@ public class RoomListViewModel : ViewModelBase
         {
             Rooms.Add(room);
         }
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another room.
+        if (_editingRoom != null)
+            _editingRoom = Rooms.FirstOrDefault(r => r.Id == _editingRoom.Id) ?? _editingRoom;
     }
 
     private void StartNewRoom()
     {
         _editingRoom = null;
+        SetFormProperty(_currentPropertyId);
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
@@ -118,6 +137,7 @@ public class RoomListViewModel : ViewModelBase
             return;
 
         _editingRoom = SelectedRoom;
+        SetFormProperty(_editingRoom.PropertyId);
         EditName = _editingRoom.Name;
         EditBaseRent = _editingRoom.BaseRent;
         EditNotes = _editingRoom.Notes;
@@ -126,6 +146,9 @@ public class RoomListViewModel : ViewModelBase
 
     private void SaveRoom()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (string.IsNullOrWhiteSpace(EditName))
             return;
 

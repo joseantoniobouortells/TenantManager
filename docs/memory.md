@@ -60,7 +60,8 @@ Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-in
 
 - **Ingresos previstos:** se prorratean por los días de contrato del mes siguiente.
 - **Listas:** búsqueda, filtro y orden se aplican en memoria sobre una copia (`_allPayments`, `_allInvoices`…).
-- **Selección:** recargar una lista de Avalonia con `Clear()` borra la selección. Guarda el identificador y vuelve a seleccionar si el formulario debe seguir abierto. Al terminar de editar un contrato, pon `SelectedItem = null`.
+- **Selección:** recargar una lista de Avalonia con `Clear()` borra la selección. Guarda el identificador y vuelve a seleccionar si el formulario debe seguir abierto. Al terminar de editar un contrato, pon `SelectedItem = null`. Si vuelves a seleccionar con un formulario abierto, asigna el campo y notifica: la propiedad lo abriría otra vez y perdería lo escrito.
+- **Formularios abiertos:** cambiar de pestaña o de vivienda recarga todas las listas. En Habitaciones, Garajes, Inquilinos y Contratos, con sus prórrogas, el formulario se conserva como en Gastos y Pagos: se enlaza con el registro recargado y solo se guarda en la vivienda en la que se abrió (`_formPropertyId`). Comprueba la vivienda antes de la primera escritura. Los desplegables del contrato salen de la vivienda del formulario. Una sección nueva debe hacer lo mismo.
 - **CSV** (`Core/Services/Export`): exporta las filas visibles con sus filtros y su orden. En Pagos, solo los guardados. Sin identificadores, notas ni rutas. Un texto que empieza por `=`, `+`, `-` o `@` lleva un apóstrofo delante. El formato no depende del sistema.
 
 Especificaciones: `csv-export`, `ui-refactor`.
@@ -161,3 +162,8 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 ## Pendiente conocido
 
 - `PaymentStatusLocalizerConverter.cs` no se usa y se puede borrar.
+- Una confirmación de borrado sin responder sigue abierta al cambiar de vivienda.
+- Un contrato nuevo hereda el día de pago (`EditPaymentDay`) del último contrato abierto.
+- Activar o desactivar otra vivienda cierra el formulario de Viviendas y pierde lo escrito.
+- Guardar o cancelar un contrato cierra sin avisar su formulario de prórroga abierto.
+- En Viviendas, Habitaciones, Garajes, Inquilinos, Contratos (con prórrogas) y Gastos (con categorías), si falla `SaveChanges` al guardar, lo no guardado sigue en el contexto hasta la siguiente recarga: lo puede grabar la acción siguiente, aunque se cancele el formulario, y reintentar un alta puede duplicarla. Pagos lo evita con `RestoreEditedPayment`.

@@ -34,6 +34,12 @@
                             <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
                             <TextBox Text="{Binding RoomList.EditNotes}" AcceptsReturn="True" Height="80" />
                         </StackPanel>
+                        <TextBlock Text="{DynamicResource FormFromAnotherPropertyNotice}"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding RoomList.IsFormFromAnotherProperty}" />
                         <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                             <Button Content="{DynamicResource CancelButton}" Command="{Binding RoomList.CancelEditCommand}" Classes="Action" />
                             <Button Content="{DynamicResource SaveRoomButton}" Command="{Binding RoomList.SaveRoomCommand}" Classes="Primary" />

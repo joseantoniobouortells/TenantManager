@@ -39,6 +39,12 @@
                     <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
                     <TextBox Text="{Binding TenantList.EditNotes}" AcceptsReturn="True" Height="60" />
                 </StackPanel>
+                <TextBlock Text="{DynamicResource FormFromAnotherPropertyNotice}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding TenantList.IsFormFromAnotherProperty}" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                     <Button Content="{DynamicResource CancelButton}" Command="{Binding TenantList.CancelEditCommand}" Classes="Action" />
                     <Button Content="{DynamicResource SaveTenantButton}" Command="{Binding TenantList.SaveTenantCommand}" Classes="Primary" />

@@ -17,6 +17,7 @@ public class GarageSpotListViewModel : ViewModelBase
     private string? _editNotes;
     private bool _isEditing;
     private int _currentPropertyId;
+    private int _formPropertyId;
 
     public GarageSpotListViewModel()
     {
@@ -83,12 +84,26 @@ public class GarageSpotListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
     public void LoadGarageSpots(int propertyId)
     {
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -97,11 +112,17 @@ public class GarageSpotListViewModel : ViewModelBase
         {
             GarageSpots.Add(spot);
         }
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another garage spot.
+        if (_editingGarageSpot != null)
+            _editingGarageSpot = GarageSpots.FirstOrDefault(s => s.Id == _editingGarageSpot.Id) ?? _editingGarageSpot;
     }
 
     private void StartNewGarageSpot()
     {
         _editingGarageSpot = null;
+        SetFormProperty(_currentPropertyId);
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
@@ -114,6 +135,7 @@ public class GarageSpotListViewModel : ViewModelBase
             return;
 
         _editingGarageSpot = SelectedGarageSpot;
+        SetFormProperty(_editingGarageSpot.PropertyId);
         EditName = _editingGarageSpot.Name;
         EditBaseRent = _editingGarageSpot.BaseRent;
         EditNotes = _editingGarageSpot.Notes;
@@ -122,6 +144,9 @@ public class GarageSpotListViewModel : ViewModelBase
 
     private void SaveGarageSpot()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (string.IsNullOrWhiteSpace(EditName))
             return;
 

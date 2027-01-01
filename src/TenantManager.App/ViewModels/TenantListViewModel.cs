@@ -23,6 +23,7 @@ public class TenantListViewModel : ViewModelBase
     private string? _editEmail;
     private string? _editNotes;
     private int _currentPropertyId;
+    private int _formPropertyId;
 
     public TenantListViewModel()
     {
@@ -66,7 +67,20 @@ public class TenantListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
     public string EditFullName
@@ -111,6 +125,7 @@ public class TenantListViewModel : ViewModelBase
     public void LoadTenants(int propertyId)
     {
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -120,6 +135,12 @@ public class TenantListViewModel : ViewModelBase
         {
             _allTenants.Add(tenant);
         }
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another tenant.
+        if (_editingTenant != null)
+            _editingTenant = _allTenants.FirstOrDefault(t => t.Id == _editingTenant.Id) ?? _editingTenant;
+
         ApplyFiltersAndSort();
     }
 
@@ -175,6 +196,7 @@ public class TenantListViewModel : ViewModelBase
     private void StartNewTenant()
     {
         _editingTenant = null;
+        SetFormProperty(_currentPropertyId);
         EditFullName = string.Empty;
         EditPhone = null;
         EditEmail = null;
@@ -188,6 +210,7 @@ public class TenantListViewModel : ViewModelBase
             return;
 
         _editingTenant = SelectedTenant;
+        SetFormProperty(_editingTenant.PropertyId);
         EditFullName = _editingTenant.FullName;
         EditPhone = _editingTenant.Phone;
         EditEmail = _editingTenant.Email;
@@ -197,6 +220,9 @@ public class TenantListViewModel : ViewModelBase
 
     private void SaveTenant()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (string.IsNullOrWhiteSpace(EditFullName))
             return;
 
