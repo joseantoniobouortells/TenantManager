@@ -103,7 +103,7 @@ public class BankStatementImportPreviewTests : IDisposable
     /// <summary>
     /// Builds a valid multi-sheet OpenXML .xlsx in memory with zero third-party dependencies.
     /// </summary>
-    private static byte[] BuildSyntheticXlsx(params (string SheetName, List<(int RowIndex, string[] Cells)> Rows)[] sheets)
+    internal static byte[] BuildSyntheticXlsx(params (string SheetName, List<(int RowIndex, string[] Cells)> Rows)[] sheets)
     {
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))

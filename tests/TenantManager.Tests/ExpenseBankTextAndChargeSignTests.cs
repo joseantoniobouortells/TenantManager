@@ -792,6 +792,98 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
         AssertNotProposed(ProposeRows(content, sent, 0));
     }
 
+    /// <summary>Header plus <paramref name="dataRows"/> charges, all with the same sign, then the given tail.</summary>
+    private static byte[] OneSignFile(int dataRows, string sign, string tail = "") =>
+        Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Cargo;Abono;Divisa\n" +
+            string.Concat(Enumerable.Range(0, dataRows).Select(i =>
+                $"02/12/2026;Movimiento Lira {i};{sign}{10 + i},13;;EUR\n")) +
+            tail);
+
+    /// <summary>Like <see cref="OneSignFile"/>, with negative charges and no currency column, for <see cref="AsAmount"/>.</summary>
+    private static byte[] NegativeAmountFile(int dataRows, string tail = "") =>
+        Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Cargo\n" +
+            string.Concat(Enumerable.Range(0, dataRows).Select(i =>
+                $"02/12/2026;Movimiento Lira {i};-{10 + i},13\n")) +
+            tail);
+
+    private static void AssertTooLong(ExpenseRegistrationResult result)
+    {
+        AssertNotProposed(result);
+        var message = Assert.Single(result.RowIssues).Message;
+        Assert.Contains("shorter statement", message);
+        Assert.Contains("propose_single_expense", message);
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "-")]
+    [InlineData(true, "-")]
+    public void A_long_file_admits_no_charge_row_even_if_what_is_read_has_one_sign(bool sent, string sign)
+    {
+        // With the header, these data rows are one more than the reader reads.
+        var content = OneSignFile(BankSpreadsheetReader.MaxRowsPerSheet, sign);
+
+        var first = ProposeRows(content, sent, 0);
+        AssertTooLong(first);
+        Assert.Equal(Reasons.Refund, Assert.Single(first.RowIssues).Code);
+        AssertTooLong(ProposeRows(content, sent, BankSpreadsheetReader.MaxRowsPerSheet - 2));
+    }
+
+    [Fact]
+    public void A_long_file_admits_no_row_of_a_charge_column_mapped_as_the_amount()
+    {
+        var content = NegativeAmountFile(BankSpreadsheetReader.MaxRowsPerSheet);
+
+        AssertTooLong(ProposeMapped(content, AsAmount(), 0));
+    }
+
+    [Theory]
+    [InlineData(false, "", "")]
+    [InlineData(true, "", "")]
+    [InlineData(false, "-", "\n\n;;;;\n   \n ; ; ; ; \n")]
+    [InlineData(true, "-", "\n\n;;;;\n   \n ; ; ; ; \n")]
+    public void A_file_with_exactly_the_rows_read_still_admits_its_charges(bool sent, string sign, string tail)
+    {
+        // The header counts as one of the rows read, and the empty rows after the limit do not count.
+        int dataRows = BankSpreadsheetReader.MaxRowsPerSheet - 1;
+        var content = OneSignFile(dataRows, sign, tail);
+
+        Assert.Equal(10.13m, Proposed(ProposeRows(content, sent, 0)).Total);
+        Assert.Equal(10 + dataRows - 1 + 0.13m, Proposed(ProposeRows(content, sent, dataRows - 1)).Total);
+    }
+
+    [Fact]
+    public void A_file_with_exactly_the_rows_read_still_admits_a_charge_column_mapped_as_the_amount()
+    {
+        var content = NegativeAmountFile(BankSpreadsheetReader.MaxRowsPerSheet - 1, ";;\n");
+
+        Assert.Equal(10.13m, Proposed(ProposeMapped(content, AsAmount(), 0)).Total);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void An_xlsx_admits_charges_only_if_no_row_with_content_is_left_unread(int extraRows, bool truncated)
+    {
+        int dataRows = BankSpreadsheetReader.MaxRowsPerSheet - 1 + extraRows;
+        var rows = new List<(int, string[])> { (1, new[] { "Fecha", "Concepto", "Cargo", "Divisa" }) };
+        rows.AddRange(Enumerable.Range(0, dataRows).Select(i =>
+            (i + 2, new[] { "02/12/2026", $"Movimiento Lira {i}", $"{10 + i},13", "EUR" })));
+        rows.Add((dataRows + 2, new[] { "", "", "", "" }));
+        var content = BankStatementImportPreviewTests.BuildSyntheticXlsx(("Movimientos", rows));
+
+        var row = _f.Preview("a.xlsx", content).Rows[0];
+        var result = _f.ProposeStatement("a.xlsx", content, _f.Select(row));
+
+        if (truncated)
+            AssertTooLong(result);
+        else
+            Assert.Equal(10.13m, Proposed(result).Total);
+    }
+
     [Fact]
     public void With_positive_charges_mapped_and_a_negative_majority_the_minority_positive_is_not_admitted()
     {
