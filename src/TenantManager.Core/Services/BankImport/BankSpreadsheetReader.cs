@@ -177,8 +177,8 @@ public static class BankSpreadsheetReader
             if (sheetDoc?.Root == null)
                 continue;
 
-            var rows = ParseWorksheetRows(sheetDoc.Root, sharedStrings, dateStyleIndices, use1904DateSystem);
-            sheets.Add(new BankSheetGrid(sheetName, rows));
+            var rows = ParseWorksheetRows(sheetDoc.Root, sharedStrings, dateStyleIndices, use1904DateSystem, out bool isTruncated);
+            sheets.Add(new BankSheetGrid(sheetName, rows) { IsTruncated = isTruncated });
         }
 
         if (sheets.Count == 0)
@@ -191,8 +191,10 @@ public static class BankSpreadsheetReader
         XElement worksheetRoot,
         IReadOnlyList<string> sharedStrings,
         HashSet<int> dateStyleIndices,
-        bool use1904DateSystem)
+        bool use1904DateSystem,
+        out bool isTruncated)
     {
+        isTruncated = false;
         var result = new List<BankSheetRow>();
         var sheetData = worksheetRoot.Element(MainNs + "sheetData");
         if (sheetData == null)
@@ -201,9 +203,6 @@ public static class BankSpreadsheetReader
         int autoRowIndex = 0;
         foreach (var rowEl in sheetData.Elements(MainNs + "row"))
         {
-            if (result.Count >= MaxRowsPerSheet)
-                break;
-
             autoRowIndex++;
             int sourceRowIndex = int.TryParse(rowEl.Attribute("r")?.Value, out var explicitRow)
                 ? explicitRow
@@ -233,8 +232,17 @@ public static class BankSpreadsheetReader
             while (cells.Count > 0 && string.IsNullOrWhiteSpace(cells[^1]))
                 cells.RemoveAt(cells.Count - 1);
 
-            if (cells.Count > 0)
-                result.Add(new BankSheetRow(sourceRowIndex, cells));
+            if (cells.Count == 0)
+                continue;
+
+            // Empty rows after the limit do not count: only one with content means that something is left unread.
+            if (result.Count >= MaxRowsPerSheet)
+            {
+                isTruncated = true;
+                break;
+            }
+
+            result.Add(new BankSheetRow(sourceRowIndex, cells));
         }
 
         return result;
@@ -341,7 +349,8 @@ public static class BankSpreadsheetReader
         char delimiter = forcedDelimiter ?? DetectDelimiter(lines);
         var rows = new List<BankSheetRow>();
 
-        for (int i = 0; i < lines.Count && rows.Count < MaxRowsPerSheet; i++)
+        bool isTruncated = false;
+        for (int i = 0; i < lines.Count; i++)
         {
             var rawLine = lines[i];
             if (string.IsNullOrWhiteSpace(rawLine))
@@ -351,15 +360,23 @@ public static class BankSpreadsheetReader
             while (cells.Count > 0 && string.IsNullOrWhiteSpace(cells[^1]))
                 cells.RemoveAt(cells.Count - 1);
 
-            if (cells.Count > 0)
-                rows.Add(new BankSheetRow(i + 1, cells));
+            if (cells.Count == 0)
+                continue;
+
+            if (rows.Count >= MaxRowsPerSheet)
+            {
+                isTruncated = true;
+                break;
+            }
+
+            rows.Add(new BankSheetRow(i + 1, cells));
         }
 
         var sheetName = Path.GetFileNameWithoutExtension(fileName);
         if (string.IsNullOrWhiteSpace(sheetName))
             sheetName = "Sheet1";
 
-        return new BankWorkbookData(fileName, formatLabel, new[] { new BankSheetGrid(sheetName, rows) });
+        return new BankWorkbookData(fileName, formatLabel, new[] { new BankSheetGrid(sheetName, rows) { IsTruncated = isTruncated } });
     }
 
     private static string DecodeText(byte[] bytes)

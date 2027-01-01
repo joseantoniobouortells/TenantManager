@@ -105,7 +105,8 @@ internal sealed class ExpenseProposalBuilder
         if (mappingProblem != null)
             return Invalid(mappingProblem);
 
-        var mixedChargeColumns = FindMixedChargeColumns(preview.AppliedMapping!, preview.DetectedColumns, preview.Rows);
+        var mixedChargeColumns = FindMixedChargeColumns(
+            preview.AppliedMapping!, preview.DetectedColumns, preview.Rows, preview.IsSheetTruncated);
 
         var fileRows = new Dictionary<string, BankPreviewRow>(StringComparer.Ordinal);
         foreach (var fileRow in preview.Rows)
@@ -345,16 +346,23 @@ internal sealed class ExpenseProposalBuilder
     /// Mapped charge columns with positive and negative amounts in the file, with the sign that most of their rows have:
     /// 1, -1, or 0 if there are as many of each. That sign holds the charges and the other one, the refunds. Columns with
     /// a single sign are not included: all their amounts are charges. A charge column can also be mapped as the amount.
+    /// If the file has rows that were not read, every mapped charge column is included with null: its sign is unknown.
     /// </summary>
-    private static Dictionary<int, int> FindMixedChargeColumns(
-        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows)
+    private static Dictionary<int, int?> FindMixedChargeColumns(
+        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows, bool isTruncated)
     {
-        var majoritySigns = new Dictionary<int, int>();
+        var majoritySigns = new Dictionary<int, int?>();
         foreach (var column in columns.Where(IsChargeColumn))
         {
             int index = column.ColumnIndex;
             if (index != mapping.DebitColumnIndex && index != mapping.AmountColumnIndex)
                 continue;
+
+            if (isTruncated)
+            {
+                majoritySigns[index] = null;
+                continue;
+            }
 
             int positives = rows.Count(r => ReadSignedCell(r, index) > 0m);
             int negatives = rows.Count(r => ReadSignedCell(r, index) < 0m);
@@ -366,13 +374,13 @@ internal sealed class ExpenseProposalBuilder
 
     /// <summary>Refuses the amounts of a charge column with both signs that are not charges, or that could be refunds.</summary>
     private static (string Code, string Message)? CheckMixedChargeColumn(
-        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int> mixedChargeColumns)
+        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int?> mixedChargeColumns)
     {
         // The preview takes a charge from the debit cell and, only if it is empty, from the amount cell.
         var chargeColumn = string.IsNullOrWhiteSpace(row.RawCells.ElementAtOrDefault(mapping.DebitColumnIndex ?? -1))
             ? mapping.AmountColumnIndex
             : mapping.DebitColumnIndex;
-        if (row.SignedAmount is null or 0m || !mixedChargeColumns.TryGetValue(chargeColumn ?? -1, out int majoritySign))
+        if (row.SignedAmount is null or 0m || !mixedChargeColumns.TryGetValue(chargeColumn ?? -1, out int? majoritySign))
             return null;
 
         int sign = Math.Sign(ReadSignedCell(row, chargeColumn) ?? 0m);
@@ -383,11 +391,15 @@ internal sealed class ExpenseProposalBuilder
         // With positive charges in an amount column, its negative amounts are income whatever the majority is.
         bool isNegativeIncome = isMappedAsAmount && !mapping.DebitIsNegative && sign < 0;
 
-        if (majoritySign == 0)
+        if (majoritySign is null or 0)
         {
             return (isNegativeIncome || (isMappedAsAmount && sign > 0) ? ExpenseReasonCodes.Income : ExpenseReasonCodes.Refund,
-                "The charge column has as many positive as negative amounts, so it is not possible to know which ones are charges " +
-                "and none can be registered from the file. Use propose_single_expense for the charges that the user confirms.");
+                majoritySign == null
+                    ? $"The file has more than the {BankSpreadsheetReader.MaxRowsPerSheet} rows that can be read, so it is not possible " +
+                      "to know which amounts of the charge column are charges and none can be registered from the file. Use a shorter " +
+                      "statement, or propose_single_expense for the charges that the user confirms."
+                    : "The charge column has as many positive as negative amounts, so it is not possible to know which ones are charges " +
+                      "and none can be registered from the file. Use propose_single_expense for the charges that the user confirms.");
         }
 
         if (isNegativeIncome)
@@ -460,7 +472,7 @@ internal sealed class ExpenseProposalBuilder
             BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\p{S}\s]", " ")), "card");
 
     private static (string Code, string Message)? CheckStatementRow(
-        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int> mixedChargeColumns)
+        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int?> mixedChargeColumns)
     {
         // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
         // the file are checked, because the mapping may leave out the one that says what the movement is.

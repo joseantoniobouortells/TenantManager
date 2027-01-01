@@ -751,6 +751,47 @@ public class ExpenseBankTextAndChargeSignTests : IDisposable
         AssertTie(ProposeMapped(content, AsAmount(), 1));
     }
 
+    [Theory]
+    [InlineData("Cargo (EUR)")]
+    [InlineData("Débito")]
+    public void A_tie_in_a_column_mapped_as_the_amount_also_explains_itself_on_the_positive_row(string header)
+    {
+        var content = AmountFile(header, "45,13", "-15,20", "0,00", "texto ficticio");
+
+        AssertTie(ProposeMapped(content, AsAmount(), 0));
+    }
+
+    /// <summary>All the positives come first, so only a count of every row finds that the negatives are more.</summary>
+    private static byte[] LongChargeFile(int positives, int negatives) =>
+        Encoding.UTF8.GetBytes(
+            "Fecha;Concepto;Cargo;Abono;Divisa\n" +
+            string.Concat(Enumerable.Range(0, positives + negatives).Select(i =>
+                $"02/12/2026;Movimiento Lira {i};{(i < positives ? string.Empty : "-")}{10 + i},13;;EUR\n")));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_majority_of_a_long_file_is_decided_with_all_its_rows(bool sent)
+    {
+        var content = LongChargeFile(positives: 1500, negatives: 1501);
+
+        AssertRefused(Reasons.Refund, ProposeRows(content, sent, 0));
+        Assert.Equal(1510.13m, Proposed(ProposeRows(content, sent, 1500)).Total);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_file_longer_than_the_rows_read_does_not_admit_the_minority_sign_of_the_whole_file(bool sent)
+    {
+        // The reader stops at MaxRowsPerSheet, where the positives are still the majority of what it has read.
+        int positives = BankSpreadsheetReader.MaxRowsPerSheet / 2 + 100;
+        var content = LongChargeFile(positives, positives + 1);
+
+        // A positive row is a refund in the whole file. Refusing the whole file would also be right.
+        AssertNotProposed(ProposeRows(content, sent, 0));
+    }
+
     [Fact]
     public void With_positive_charges_mapped_and_a_negative_majority_the_minority_positive_is_not_admitted()
     {

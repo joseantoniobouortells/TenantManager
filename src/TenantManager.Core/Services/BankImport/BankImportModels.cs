@@ -55,7 +55,11 @@ public sealed record BankSheetRow(
 
 public sealed record BankSheetGrid(
     string SheetName,
-    IReadOnlyList<BankSheetRow> Rows);
+    IReadOnlyList<BankSheetRow> Rows)
+{
+    /// <summary>The sheet has more rows with content than the ones read.</summary>
+    public bool IsTruncated { get; init; }
+}
 
 public sealed record BankWorkbookData(
     string SourceFileName,
@@ -231,6 +235,9 @@ public sealed record BankImportPreviewResult(
     BankImportPreviewSummary? Summary,
     IReadOnlyList<BankPreviewRow> Rows)
 {
+    /// <summary>The selected sheet has more rows than the ones read. Not part of the preview output.</summary>
+    internal bool IsSheetTruncated { get; init; }
+
     public static BankImportPreviewResult Failure(string errorCode, string errorMessage, int propertyId = 0, string sourceFileName = "") =>
         new(
             Ok: false,

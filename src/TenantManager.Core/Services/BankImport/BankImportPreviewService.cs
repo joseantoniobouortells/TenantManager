@@ -648,7 +648,10 @@ public static class BankImportPreviewService
             DatePolicyNotice: "Operation date is used by default to propose the operational (Year, Month); value date is preserved as additional metadata. Both can be reviewed and the operational month can be overridden before any future import.",
             EpistemicNotices: epistemicNotices,
             Summary: summary,
-            Rows: filteredRows);
+            Rows: filteredRows)
+        {
+            IsSheetTruncated = selectedSheet.IsTruncated
+        };
     }
 
     private static string? NormalizeRelevanceFilter(string? rawFilter)
