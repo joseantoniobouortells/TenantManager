@@ -52,7 +52,16 @@
                         </StackPanel>
                         <StackPanel Grid.Column="0" Grid.Row="2" Margin="0 0 8 12">
                             <TextBlock Text="{DynamicResource StatusHeader}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                            <ComboBox ItemsSource="{Binding PaymentList.AvailableStatuses}" SelectedItem="{Binding PaymentList.EditStatus}" HorizontalAlignment="Stretch" />
+                            <ComboBox ItemsSource="{Binding PaymentList.AvailableStatuses}" SelectedItem="{Binding PaymentList.EditStatus}" HorizontalAlignment="Stretch">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Panel>
+                                            <TextBlock Text="{DynamicResource PaymentPaidStatusText}" IsVisible="{Binding Converter={StaticResource EqualityConverter}, ConverterParameter=Paid}" />
+                                            <TextBlock Text="{DynamicResource PaymentPartialStatusText}" IsVisible="{Binding Converter={StaticResource EqualityConverter}, ConverterParameter=Partial}" />
+                                        </Panel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
                         </StackPanel>
 
                         <!-- Col 2 -->

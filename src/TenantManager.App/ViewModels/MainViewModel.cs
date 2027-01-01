@@ -39,6 +39,7 @@ public class MainViewModel : ViewModelBase
         ExpenseList = new ExpenseInvoiceListViewModel();
         Dashboard = new DashboardViewModel();
         Settings = new SettingsViewModel();
+        Settings.LanguageChanged += PaymentList.RefreshLanguage;
         PropertyList = new PropertyListViewModel(LoadProperties);
         Assistant = new AssistantViewModel(() => SelectedProperty?.Id ?? 0, () => SelectedProperty?.Name ?? "Vivienda");
 

@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
@@ -23,6 +26,7 @@ public class PaymentDisplayItem
 public class MonthlyPaymentListViewModel : ViewModelBase
 {
     private readonly AppDbContext _db;
+    private readonly Func<string, string?> _findText;
     private List<PaymentDisplayItem> _allPayments = new();
     private string _searchQuery = string.Empty;
     private string _sortColumn = "Year";
@@ -66,9 +70,11 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
     }
 
-    public MonthlyPaymentListViewModel(AppDbContext db)
+    /// <param name="findText">Finds a text of the active language by its resource key; by default, in the application resources.</param>
+    public MonthlyPaymentListViewModel(AppDbContext db, Func<string, string?>? findText = null)
     {
         _db = db;
+        _findText = findText ?? FindApplicationText;
         Payments = new ObservableCollection<PaymentDisplayItem>();
         PendingPayments = new ObservableCollection<ComputedPendingPayment>();
         AvailableTenants = new ObservableCollection<Tenant>();
@@ -463,6 +469,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             });
         }
 
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        if (_editingPayment != null)
+            _editingPayment = _allPayments.FirstOrDefault(p => p.Payment.Id == _editingPayment.Id)?.Payment ?? _editingPayment;
+
         // 2. Compute pending payments automatically from active contracts
         ComputePendingPayments(tenantLookup);
 
@@ -610,6 +620,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 (i.TenantName?.ToLowerInvariant().Contains(q) ?? false) ||
                 i.Payment.Year.ToString().Contains(q) ||
                 i.Payment.Month.ToString().Contains(q) ||
+                ContainsIgnoringCaseAndAccents(GetStatusText(i.Payment.Status), q) ||
                 i.Payment.Status.ToString().ToLowerInvariant().Contains(q));
         }
 
@@ -619,7 +630,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             "Year" => _sortAscending ? filtered.OrderBy(i => i.Payment.Year).ThenBy(i => i.Payment.Month) : filtered.OrderByDescending(i => i.Payment.Year).ThenByDescending(i => i.Payment.Month),
             "Month" => _sortAscending ? filtered.OrderBy(i => i.Payment.Month) : filtered.OrderByDescending(i => i.Payment.Month),
             "Total" => _sortAscending ? filtered.OrderBy(i => i.Payment.ExpectedRentAmount + i.Payment.ExpectedExpenseAmount) : filtered.OrderByDescending(i => i.Payment.ExpectedRentAmount + i.Payment.ExpectedExpenseAmount),
-            "Status" => _sortAscending ? filtered.OrderBy(i => i.Payment.Status.ToString()) : filtered.OrderByDescending(i => i.Payment.Status.ToString()),
+            "Status" => _sortAscending ? filtered.OrderBy(i => GetStatusText(i.Payment.Status)) : filtered.OrderByDescending(i => GetStatusText(i.Payment.Status)),
             _ => filtered.OrderByDescending(i => i.Payment.Year).ThenByDescending(i => i.Payment.Month)
         };
 
@@ -630,6 +641,33 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         HasExportError = false;
         OnPropertyChanged(nameof(CanExportCsv));
     }
+
+    /// <summary>Searches and sorts again with the texts of the new language, without reloading an open form.</summary>
+    public void RefreshLanguage()
+    {
+        var selected = _selectedItem;
+        ApplyFiltersAndSort();
+
+        // Rebuilding the list clears its selection. The property setter would discard the changes of the open form.
+        if (selected != null && _selectedItem == null && Payments.Contains(selected))
+        {
+            _selectedItem = selected;
+            OnPropertyChanged(nameof(SelectedItem));
+        }
+    }
+
+    /// <summary>Status text shown in the list, or the internal name when there are no resources.</summary>
+    private string GetStatusText(PaymentStatus status) =>
+        _findText($"Payment{status}StatusText") ?? status.ToString();
+
+    private static string? FindApplicationText(string key) =>
+        Application.Current != null && Application.Current.TryGetResource(key, null, out var resource)
+            ? resource as string
+            : null;
+
+    private static bool ContainsIgnoringCaseAndAccents(string text, string query) =>
+        CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+            text, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
 
     // ─── CSV export ──────────────────────────────────────────────────────────
 

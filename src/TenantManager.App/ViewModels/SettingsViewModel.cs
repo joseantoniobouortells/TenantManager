@@ -305,9 +305,13 @@ public class SettingsViewModel : ViewModelBase
             {
                 ApplyLanguage(value.Code);
                 SaveCurrentSettings();
+                LanguageChanged?.Invoke();
             }
         }
     }
+
+    /// <summary>Raised when the texts of the new language are already available.</summary>
+    public event Action? LanguageChanged;
 
     public bool IsAiEnabled
     {

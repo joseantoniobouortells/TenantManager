@@ -13,7 +13,7 @@ Lo que hay que saber para cambiar el código sin romper una regla que no se ve a
 - **Migraciones:** quitar una columna recrea la tabla y puede perder datos. Avisa y prepara el traspaso de datos antes. Ya ocurrió al mover la habitación de `Tenant` a `RentalContract`.
 - **Contratos variables:** carga `RentalContracts` con `.Include(c => c.ExpenseOverrides)`. Sin ello se ignoran en silencio los porcentajes por categoría.
 - **Leer no escribe:** el Panel y las listas no reparan ni modifican datos al cargarse.
-- **Textos e idioma:** usa `DynamicResource` con claves en `es.axaml` y `en.axaml`. Un converter no se vuelve a evaluar al cambiar de idioma; expón indicadores en el elemento y deja que la vista elija el texto.
+- **Textos e idioma:** usa `DynamicResource` con claves en `es.axaml` y `en.axaml`. Un converter no se vuelve a evaluar al cambiar de idioma; expón indicadores en el elemento y deja que la vista elija el texto. Si un ViewModel busca u ordena por un texto traducido, debe recalcular con `SettingsViewModel.LanguageChanged`, que se lanza con los textos nuevos ya cargados.
 - **Rutas personales y registros:** `src/` no contiene rutas `/Users/` ni escribe los ajustes en archivos de depuración.
 
 ## Contratos y vigencia
@@ -32,7 +32,7 @@ Especificaciones: `contracts-view-simplification`, `upcoming-contract-endings`, 
 
 ## Cuotas, pagos y saldos
 
-- **Las cuotas pendientes no se guardan.** Se calculan cruzando contratos y pagos. En la base solo hay pagos `Paid` y `Partial`. Un valor nuevo de `PaymentStatus` necesita indicador, texto en la vista y clave en ambos idiomas.
+- **Las cuotas pendientes no se guardan.** Se calculan cruzando contratos y pagos. En la base solo hay pagos `Paid` y `Partial`. Un valor nuevo de `PaymentStatus` necesita indicador, texto en la lista y en el selector del formulario, y clave `Payment<Estado>StatusText` en ambos idiomas: la búsqueda y el orden la componen con el nombre del valor.
 - **Un solo cálculo:** `ExpectedChargeCalculator` sirve a Pagos, Panel, explicación y asistente. No dupliques la regla en un ViewModel.
 - **Facturas:** una cuota variable del mes M usa las facturas repercutibles registradas en M, no las del mes anterior.
 - **Cobertura** (`ContractCoverageEvaluator`): sin contrato en M no hay cuota. La cobertura de M-1 decide los gastos:
@@ -43,7 +43,7 @@ Especificaciones: `contracts-view-simplification`, `upcoming-contract-endings`, 
 - **Redondeo:** cada factura se redondea a dos decimales con `AwayFromZero` y luego se suma. 10,344 + 3,344 son 13,68.
 - **Saldo** (`TenantBalanceCalculator`): solo meses anteriores por devengo, no por fecha de cobro, del mismo inquilino y vivienda. Al editar un pago se excluye el propio pago.
 - **Crédito:** el importe sugerido nunca es negativo. Con 400 € a favor y una cuota de 320 €, se sugieren 0 € y quedan 80 €.
-- **Formulario de Pagos:** abrir un pago guardado o cambiar su estado no modifica importe ni fecha de cobro. Por eso `EditPayment` asigna los campos bajo `_isLoadingForm`. En pagos nuevos se respeta lo que escribió el usuario.
+- **Formulario de Pagos:** abrir un pago guardado o cambiar su estado no modifica importe ni fecha de cobro. Por eso `EditPayment` asigna los campos bajo `_isLoadingForm`. En pagos nuevos se respeta lo que escribió el usuario. Cambiar de pestaña recarga los pagos con el formulario abierto: `LoadPayments` lo enlaza con el registro recargado para que se guarde.
 - **Explicación** (`ChargeExplanationService`): determinista y de solo lectura. Un pago guardado muestra sus importes; no conserva el desglose por factura, así que el recálculo es orientativo y solo se añade si se pide. `Notices` y `NoticesEn` llevan los mismos avisos en el mismo orden.
 
 Especificaciones: `payment-editing-and-balance-integrity`, `dashboard-payment-integrity`, `expense-overrides`, `charge-explanation`, `variable-expense-percentage`.
@@ -145,5 +145,4 @@ Especificación: `mcp-expense-registration`. Prueba manual: `docs/mcp-server.md`
 ## Pendiente conocido
 
 - `PaymentStatusLocalizerConverter.cs` no se usa y se puede borrar.
-- El buscador de Pagos compara el estado con su nombre interno en inglés, y el selector del formulario lo muestra sin traducir.
 - Cambiar de pestaña mientras se edita un gasto puede hacer que se pierdan los cambios al guardar. Sin reproducir.
