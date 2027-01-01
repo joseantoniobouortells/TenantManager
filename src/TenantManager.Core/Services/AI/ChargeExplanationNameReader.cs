@@ -86,7 +86,7 @@ internal static class ChargeExplanationNameReader
         + @"|vale|ok|okay|gracias|bien|hola"
         + @"|and|or|the|of|for|from|by|in|on|to|is|was|what|how|why|when|where|then|about|now|also|please|can|could|would|may|you|i|we|they|my|it|its|monthly|full|detailed"
         + @"|are|were|been|exactly|show|tell|give|see|want|like|do|does|did|has|had|have|break|down|with|again|more|i'\w+|\w+n't"
-        + @"|desde|hasta|segun|sobre|si|no|ya|salio|igual"
+        + @"|desde|hasta|segun|sobre|si|no|ya|salio|igual|entend\w*|entiend\w*|understand|understood"
         + @"|too|as|at|but|which|without"
         + @"|thanks|thank|hi|hello";
     private const string FillerNouns = "total|forma|manera|modo|datos|vez|paso|conceptos?|concepts?|details?|data|rules|step";

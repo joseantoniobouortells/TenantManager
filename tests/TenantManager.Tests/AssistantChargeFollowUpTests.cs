@@ -1288,6 +1288,692 @@ public class AssistantChargeFollowUpTests : IDisposable
         Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
     }
 
+    // ---- 10. P-047: la cuota anterior o siguiente, con o sin «y» y con «pasada», «que viene» o «last» ----
+
+    // Ejemplos de «The previous or next charge after an explanation» y variantes, con y sin cambio de año
+    [Theory]
+    [InlineData("¿Y la cuota anterior?", -1, true)]
+    [InlineData("¿Y la siguiente?", 1, true)]
+    [InlineData("¿Y la cuota pasada?", -1, true)]
+    [InlineData("¿Y la cuota que viene?", 1, true)]
+    [InlineData("And the last charge?", -1, false)]
+    [InlineData("Explícame la cuota anterior", -1, true)]
+    [InlineData("Explain the next charge", 1, false)]
+    [InlineData("Explícame la cuota pasada", -1, true)]
+    [InlineData("Explícame la cuota siguiente", 1, true)]
+    [InlineData("Explícame la próxima cuota", 1, true)]
+    [InlineData("Explícame la cuota que viene", 1, true)]
+    [InlineData("Explain the previous charge", -1, false)]
+    [InlineData("Explain the last charge", -1, false)]
+    public async Task P047_AdjacentCharge_CountsFromTheExplainedMonth(string question, int offset, bool spanish)
+    {
+        // Diciembre de 2026 es el ejemplo de la especificación; junio de 2025 está lejos de hoy
+        foreach (var (year, month) in new[] { (2026, 12), (2025, 6), (2026, 1), (2025, 12) })
+        {
+            var expected = new DateTime(year, month, 1).AddMonths(offset);
+
+            await P047ExpectExplanation((year, month), question, _laura, expected.Year, expected.Month, spanish);
+        }
+    }
+
+    [Theory]
+    [InlineData("Explícame la cuota anterior de Marco", -1, true)]
+    [InlineData("Explícame la cuota pasada de Marco", -1, true)]
+    [InlineData("Explícame la cuota siguiente de Marco", 1, true)]
+    [InlineData("¿Y la cuota anterior de Marco?", -1, true)]
+    [InlineData("¿Y la cuota pasada de Marco?", -1, true)]
+    [InlineData("¿Y la cuota que viene de Marco?", 1, true)]
+    [InlineData("Explain Marco's previous charge", -1, false)]
+    [InlineData("Explain Marco's next charge", 1, false)]
+    [InlineData("And Marco's last charge?", -1, false)]
+    public async Task P047_AdjacentChargeOfNamedTenant_CountsFromTheExplainedMonth(
+        string question, int offset, bool spanish)
+    {
+        foreach (var (year, month) in new[] { (2025, 6), (2026, 1), (2025, 12) })
+        {
+            var expected = new DateTime(year, month, 1).AddMonths(offset);
+
+            await P047ExpectExplanation((year, month), question, _marco, expected.Year, expected.Month, spanish);
+        }
+    }
+
+    [Theory]
+    [InlineData("Explícame la cuota anterior de Pedro")]
+    [InlineData("Explícame la cuota pasada de Pedro")]
+    [InlineData("¿Y la cuota pasada de Pedro?")]
+    [InlineData("¿Y la cuota que viene de Pedro?")]
+    [InlineData("Explain Pedro's next charge")]
+    [InlineData("And Pedro's last charge?")]
+    public async Task P047_AdjacentChargeOfUnknownName_AsksWithoutAmounts(string question)
+    {
+        var failures = new List<string>();
+
+        foreach (var mode in Enum.GetValues<Model>())
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = await Ask(question, context, mode);
+
+                AssertNoAmounts(answer, question);
+                if (IsFollowUpWording(question) || !IsUnusableModel(mode))
+                    Assert.True(System.Text.RegularExpressions.Regex.IsMatch(answer, NoAnswerPattern),
+                        $"no pide aclaración: {answer}");
+                Assert.Equal(_laura.Id, context.LastTenantId);
+                Assert.Equal(6, context.LastMonth);
+            });
+            if (failure != null) failures.Add($"[{mode}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    // «The previous or next charge without an earlier explanation»: se cuenta desde hoy
+    [Theory]
+    [InlineData("2027-01-15", "Explícame la cuota anterior de Laura Gomez", 2026, 12, true)]
+    [InlineData("2027-01-15", "Explain Laura Gomez's next charge", 2027, 2, false)]
+    [InlineData("2027-01-15", "Explícame la cuota pasada de Laura Gomez", 2026, 12, true)]
+    [InlineData("2027-01-15", "Explícame la cuota que viene de Laura Gomez", 2027, 2, true)]
+    [InlineData("2027-01-15", "Explain Laura Gomez's previous charge", 2026, 12, false)]
+    [InlineData("2027-01-15", "Explain Laura Gomez's last charge", 2026, 12, false)]
+    [InlineData("2026-12-15", "Explícame la cuota siguiente de Laura Gomez", 2027, 1, true)]
+    [InlineData("2026-12-15", "Explain Laura Gomez's next charge", 2027, 1, false)]
+    public async Task P047_AdjacentChargeWithoutExplanation_CountsFromToday(
+        string today, string question, int year, int month, bool spanish)
+    {
+        _now = new DateTimeOffset(DateTime.SpecifyKind(
+            DateTime.ParseExact(today, "yyyy-MM-dd", CultureInfo.InvariantCulture), DateTimeKind.Unspecified), TimeSpan.Zero);
+
+        await P047ExpectExplanation(null, question, _laura, year, month, spanish);
+    }
+
+    // Con «y» pero sin explicación previa no es un seguimiento: lo interpreta el modelo y el mes se cuenta desde hoy
+    [Fact]
+    public async Task P047_ConnectedAdjacentChargeWithoutExplanation_CountsFromToday()
+    {
+        const string question = "¿Y la cuota anterior de Laura Gomez?";
+        var context = new AssistantContext();
+
+        var answer = await AskWithCorrectModel(question, context, _laura, 2026, 12);
+
+        AssertExplains(answer, _laura, 2026, 12, true, context, question);
+    }
+
+    // Sin inquilino ni conversación, el asistente ya pide el inquilino
+    [Theory]
+    [InlineData("Explícame la cuota anterior")]
+    [InlineData("Explícame la cuota pasada")]
+    [InlineData("Explícame la cuota siguiente")]
+    [InlineData("Explícame la cuota que viene")]
+    [InlineData("Explain the previous charge")]
+    [InlineData("Explain the next charge")]
+    [InlineData("Explain the last charge")]
+    public async Task P047_AdjacentChargeWithoutTenantOrConversation_AsksForTheTenant(string question)
+    {
+        var failures = new List<string>();
+
+        foreach (var mode in Enum.GetValues<Model>())
+        {
+            var context = new AssistantContext();
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = await Ask(question, context, mode);
+
+                AssertNoAmounts(answer, question);
+                // Con una respuesta del modelo inservible, hoy contesta que no ha podido interpretar la pregunta
+                if (!IsUnusableModel(mode))
+                    Assert.Matches("¿De qué inquilino|Which tenant", answer);
+                Assert.Null(context.LastTenantId);
+            });
+            if (failure != null) failures.Add($"[{mode}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    // No cambian: el mes escrito, la pregunta sin periodo y «mes pasado» cuentan desde hoy
+    [Theory]
+    [InlineData("Explícame la cuota de diciembre", 2026, 12, true)]
+    [InlineData("Explícame la cuota", 2027, 1, true)]
+    [InlineData("Explícame la cuota del mes pasado", 2026, 12, true)]
+    [InlineData("Explain the charge for last month", 2026, 12, false)]
+    [InlineData("Explain the charge for the last month", 2026, 12, false)]
+    public async Task P047_MonthWording_StillCountsFromToday(string question, int year, int month, bool spanish)
+    {
+        // La pregunta no nombra a nadie: el modelo devuelve a Laura, con el periodo correcto o equivocado
+        var context = await ExplainLaura(2025, 3);
+        var answer = await AskWithCorrectModel(question, context, _laura, year, month);
+        AssertExplains(answer, _laura, year, month, spanish, context, $"{question} [correcto]");
+
+        context = await ExplainLaura(2025, 3);
+        answer = await Ask(question, context, Model.MarkedWrongPeriod);
+        AssertExplains(answer, _laura, year, month, spanish, context, $"{question} [periodo equivocado]");
+    }
+
+    [Theory]
+    [InlineData("¿Y la del mes pasado?", true)]
+    [InlineData("¿Y la cuota del último mes?", true)]
+    [InlineData("And the last month?", false)]
+    [InlineData("And the charge for the last month?", false)]
+    public async Task P047_LastMonthFollowUp_StillCountsFromToday(string question, bool spanish)
+    {
+        await P047ExpectExplanation((2025, 3), question, _laura, 2026, 12, spanish);
+    }
+
+    [Theory]
+    [InlineData("¿Y la de Marco como la anterior?")]
+    [InlineData("¿Y la de Marco como la pasada?")]
+    [InlineData("¿Y la de Marco igual que la siguiente?")]
+    [InlineData("And Marco's, like the last one?")]
+    [InlineData("And Marco's, same as the next one?")]
+    public async Task P047_Comparison_DoesNotMoveTheMonth(string question)
+    {
+        // El idioma no se comprueba: si se llama al modelo, lo decide su respuesta simulada
+        await ForEveryMode(2025, 6, question, (answer, context) =>
+        {
+            if (IsUnusableModel(_mode) && !answer.Contains('€')) return;
+            // Hoy las formas inglesas llaman al modelo: si no marca la explicación, responde por la vía general
+            bool marked = _mode is Model.MarkedWrong or Model.MarkedWrongPeriod or Model.RepeatsMarked;
+            if (question.StartsWith("And") && !marked && !answer.StartsWith("Period")) return;
+
+            Assert.Contains("Marco Rinaldi (2025-06)", answer);
+            Assert.Equal(_marco.Id, context.LastTenantId);
+            Assert.Equal(2025, context.LastYear);
+            Assert.Equal(6, context.LastMonth);
+        });
+    }
+
+    [Theory]
+    [InlineData("¿Y el inquilino anterior?")]
+    [InlineData("¿Y los próximos contratos que vencen?")]
+    [InlineData("¿Qué próximos contratos vencen?")]
+    [InlineData("¿Y el último pago?")]
+    [InlineData("And the last payment?")]
+    [InlineData("¿Y la factura anterior?")]
+    [InlineData("¿Y la factura pasada?")]
+    [InlineData("¿Y el contrato que viene?")]
+    public async Task P047_OtherTopics_TakeTheGeneralPath(string question)
+    {
+        await ForEveryMode(2026, 12, question, (answer, _) =>
+        {
+            Assert.True(_model.Calls > 0, $"no llama al modelo; responde: {answer}");
+            Assert.False(System.Text.RegularExpressions.Regex.IsMatch(answer,
+                    @"^(?:Periodo|Period):|No encuentro ningún inquilino|I cannot find"),
+                $"sale explicación o inquilino no encontrado: {answer}");
+        });
+    }
+
+    private static bool IsFollowUpWording(string question) =>
+        question.StartsWith("¿Y", StringComparison.Ordinal) || question.StartsWith("And", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Exige la explicación con el modelo correcto, equivocado o sin inquilino. Con una respuesta vacía, que no es
+    /// JSON o sin respuesta, una pregunta nueva puede fallar, pero sin mostrar otros importes; un seguimiento no
+    /// llama al modelo y se explica siempre.
+    /// </summary>
+    private async Task P047ExpectExplanation(
+        (int Year, int Month)? explained, string question, Tenant tenant, int year, int month, bool spanish)
+    {
+        var failures = new List<string>();
+        // null: modelo correcto; (Model)(-1): modelo correcto que no devuelve inquilino
+        var noTenant = (Model?)(Model)(-1);
+        var modes = Enum.GetValues<Model>().Select(m => (Model?)m).Prepend(noTenant).Prepend(null);
+
+        foreach (var mode in modes)
+        {
+            var context = explained is { } e ? await ExplainLaura(e.Year, e.Month) : new AssistantContext();
+            var label = $"{question} tras {explained?.Month}/{explained?.Year}";
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null ? await AskWithCorrectModel(question, context, tenant, year, month)
+                    : mode == noTenant ? await AskWithCorrectModel(question, context, null, year, month)
+                    : await Ask(question, context, mode.Value);
+
+                bool followUp = explained != null && IsFollowUpWording(question);
+                bool mayFail = !followUp && mode is Model.EmptyPlan or Model.InvalidJson or Model.NoResponse;
+                if (!mayFail || answer.Contains('€'))
+                    AssertExplains(answer, tenant, year, month, spanish, context, label);
+                else
+                    AssertNoAmounts(answer, label);
+                if (followUp) Assert.True(_model.Calls == 0, $"llama al modelo {_model.Calls} veces");
+            });
+            var modeName = mode == null ? "Correct" : mode == noTenant ? "CorrectWithoutTenant" : mode.ToString();
+            if (failure != null) failures.Add($"[{modeName}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    private async Task<string> AskWithCorrectModel(
+        string question, AssistantContext context, Tenant? tenant, int year, int month)
+    {
+        var filters = new List<object>
+        {
+            new { field = "year", @operator = "equals", value = year },
+            new { field = "month", @operator = "equals", value = month }
+        };
+        if (tenant != null) filters.Add(new { field = "tenantName", @operator = "equals", value = tenant.FullName });
+        _model.Respond(
+            JsonSerializer.Serialize(new
+            {
+                language = "es",
+                intent = "data_query",
+                resource = "payments",
+                operation = "list",
+                requested_outputs = new[] { new { field = "chargeExplanation", label = "Explicación" } },
+                confidence = 0.95
+            }),
+            JsonSerializer.Serialize(new
+            {
+                language = "es",
+                resource = "payments",
+                operation = "list",
+                filters,
+                projection = new[] { "chargeExplanation" },
+                sort = Array.Empty<object>(),
+                limit = 20,
+                confidence = 0.95
+            }));
+
+        var (answer, _) = await _service.ResolveIntentAndGetDataAsync(
+            question, context, _property.Id, clock: () => _now);
+        Assert.NotNull(answer);
+        return answer!;
+    }
+
+    // ---- 11. P-047, fase 3: otras formas, otras personas, otros temas, comparaciones y consulta intermedia ----
+
+    [Theory]
+    [InlineData("¿Y la pasada?", -1, true)]
+    [InlineData("¿Y la que viene?", 1, true)]
+    [InlineData("And the last one?", -1, false)]
+    [InlineData("Explícame la anterior cuota", -1, true)]
+    public async Task P047_OtherWordings_CountFromTheExplainedMonth(string question, int offset, bool spanish)
+    {
+        foreach (var (year, month) in new[] { (2025, 6), (2026, 1), (2025, 12) })
+        {
+            var expected = new DateTime(year, month, 1).AddMonths(offset);
+
+            await P047ExpectExplanation((year, month), question, _laura, expected.Year, expected.Month, spanish);
+        }
+    }
+
+    // Sin «y», tras explicar a Laura: si no se identifica a una sola persona, aclaración sin importes
+    [Theory]
+    [InlineData("Explícame la cuota anterior del nuevo inquilino")]
+    [InlineData("Explícame la cuota anterior del inquilino anterior")]
+    [InlineData("Explain his previous charge")]
+    [InlineData("Explícame la cuota anterior de él")]
+    [InlineData("Explícame la cuota anterior de pepito")]
+    [InlineData("Explain pepito's previous charge")]
+    [InlineData("Explícame la cuota anterior de Marco", true)]
+    [InlineData("Explícame la cuota anterior de otro inquilino")]
+    [InlineData("Explain the new tenant's previous charge")]
+    public async Task P047_AdjacentChargeOfSomebodyElse_NeverShowsThePreviousTenant(
+        string question, bool ambiguous = false)
+    {
+        if (ambiguous) AddTenant("Marco Vidal", 298.75m);
+        var failures = new List<string>();
+
+        foreach (var mode in Enum.GetValues<Model>().Select(m => (Model?)m).Prepend(null))
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null
+                    ? await AskWithCorrectModel(question, context, null, 2025, 5)
+                    : await Ask(question, context, mode.Value);
+
+                AssertNoAmounts(answer, question);
+                if (mode == null || !IsUnusableModel(mode.Value))
+                    Assert.True(System.Text.RegularExpressions.Regex.IsMatch(answer, NoAnswerPattern),
+                        $"no pide aclaración: {answer}");
+            });
+            if (failure != null) failures.Add($"[{mode?.ToString() ?? "Correct"}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    [Theory]
+    [InlineData("Explícame la cuota anterior de marco", true)]
+    [InlineData("Explain marco's previous charge", false)]
+    public async Task P047_AdjacentChargeOfUniqueLowerCaseName_ExplainsThatTenant(string question, bool spanish)
+    {
+        await P047ExpectExplanation((2025, 6), question, _marco, 2025, 5, spanish);
+    }
+
+    // Sin «y», tras una explicación, otro tema no se convierte en una explicación de cuota
+    [Theory]
+    [InlineData("último pago")]
+    [InlineData("gastos del mes que viene")]
+    [InlineData("contratos del año que viene")]
+    [InlineData("last payment")]
+    [InlineData("next expiring contracts")]
+    public async Task P047_OtherTopicsWithoutConnector_AreNotAnExplanation(string question)
+    {
+        await ForEveryMode(2025, 6, question, (answer, _) =>
+        {
+            Assert.True(_model.Calls > 0, $"no llama al modelo; responde: {answer}");
+            Assert.False(System.Text.RegularExpressions.Regex.IsMatch(answer,
+                    @"^(?:Periodo|Period):|No encuentro ningún inquilino|I cannot find"),
+                $"sale explicación o inquilino no encontrado: {answer}");
+        });
+    }
+
+    // Comparar con la anterior no mueve el mes: pregunta nueva, el mes actual
+    [Theory]
+    [InlineData("Explícame por qué la cuota de Laura Gomez es más que la anterior", true)]
+    [InlineData("Explain why Laura Gomez's charge is higher than the last one", false)]
+    [InlineData("Explícame por qué la cuota es más que la anterior", true)]
+    public async Task P047_MoreThanThePrevious_InANewQuestion_ExplainsTheCurrentCharge(string question, bool spanish)
+    {
+        var context = await ExplainLaura(2025, 6);
+
+        var answer = await AskWithCorrectModel(question, context, _laura, 2027, 1);
+        AssertExplains(answer, _laura, 2027, 1, spanish, context, $"{question} [correcto]");
+
+        context = await ExplainLaura(2025, 6);
+        answer = await Ask(question, context, Model.MarkedWrongPeriod);
+        AssertExplains(answer, _laura, 2027, 1, spanish, context, $"{question} [periodo equivocado]");
+
+        // Con el modelo vacío puede fallar, pero no explicar otro mes ni a otra persona
+        context = await ExplainLaura(2025, 6);
+        answer = await Ask(question, context, Model.EmptyPlan);
+        if (answer.Contains('€'))
+            AssertExplains(answer, _laura, 2027, 1, spanish, context, $"{question} [vacío]");
+    }
+
+    // En inglés y sin nombre se pide el inquilino: es aceptable, no muestra datos ni mueve el contexto
+    [Fact]
+    public async Task P047_MoreThanThePrevious_InEnglishWithoutName_AsksForTheTenant()
+    {
+        const string question = "Explain why the charge is higher than the last one";
+
+        foreach (var mode in new Model?[] { null, Model.MarkedWrongPeriod, Model.EmptyPlan })
+        {
+            var context = await ExplainLaura(2025, 6);
+            var answer = mode == null
+                ? await AskWithCorrectModel(question, context, _laura, 2027, 1)
+                : await Ask(question, context, mode.Value);
+
+            AssertNoAmounts(answer, question);
+            // Con el modelo vacío puede contestar que no ha podido interpretar la pregunta
+            if (mode != Model.EmptyPlan)
+                Assert.Matches("¿De qué inquilino|Which tenant", answer);
+            Assert.Equal(_laura.Id, context.LastTenantId);
+            Assert.Equal(2025, context.LastYear);
+            Assert.Equal(6, context.LastMonth);
+        }
+    }
+
+    // Comparar en un seguimiento: la cuota de la que se habla es la ya explicada
+    [Theory]
+    [InlineData("¿Y por qué la cuota es más que la anterior?")]
+    [InlineData("And why is the charge higher than the last one?")]
+    public async Task P047_MoreThanThePrevious_InAFollowUp_KeepsTheExplainedMonth(string question)
+    {
+        // Si el modelo no marca la explicación puede responder por la vía general; solo se exige en las explicaciones
+        await ForEveryMode(2025, 6, question, (answer, context) =>
+        {
+            if (!answer.StartsWith("Periodo:") && !answer.StartsWith("Period:")) return;
+
+            Assert.Matches("^(?:Periodo: junio de 2025|Period: June 2025)", answer);
+            Assert.Equal(_laura.Id, context.LastTenantId);
+        });
+    }
+
+    // Comparar si es más alta tampoco mueve el mes: si hay explicación, es la ya explicada
+    [Theory]
+    [InlineData("¿Y la cuota es más alta que la anterior?")]
+    [InlineData("And is it higher than the last one?")]
+    public async Task P047_HigherThanThePrevious_InAFollowUp_KeepsTheExplainedMonth(string question)
+    {
+        var failures = new List<string>();
+
+        foreach (var mode in new Model?[] { null, Model.MarkedWrong, Model.MarkedWrongPeriod, Model.EmptyPlan })
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null
+                    ? await AskWithCorrectModel(question, context, _laura, 2025, 6)
+                    : await Ask(question, context, mode.Value);
+
+                if (!answer.Contains('€') && !answer.StartsWith("Period")) return;
+
+                Assert.Matches("^(?:Periodo: junio de 2025|Period: June 2025)", answer);
+                Assert.Equal(_laura.Id, context.LastTenantId);
+                Assert.Equal(2025, context.LastYear);
+                Assert.Equal(6, context.LastMonth);
+            });
+            if (failure != null) failures.Add($"[{mode?.ToString() ?? "Correct"}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
+    public async Task P047_TheNextOne_AfterJune2025_ExplainsJuly2025()
+    {
+        await P047ExpectExplanation((2025, 6), "¿Y la que viene?", _laura, 2025, 7, true);
+    }
+
+    // «Este inquilino» y «her» son Laura cuando el modelo la devuelve
+    [Theory]
+    [InlineData("Explícame la cuota anterior de este inquilino", true)]
+    [InlineData("Explain her previous charge", false)]
+    public async Task P047_PreviousChargeOfTheSameTenant_CountsFromTheExplainedMonth(string question, bool spanish)
+    {
+        var failures = new List<string>();
+
+        foreach (var mode in new Model?[] { null, Model.MarkedWrongPeriod, Model.RepeatsMarked, Model.EmptyPlan })
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null
+                    ? await AskWithCorrectModel(question, context, _laura, 2025, 5)
+                    : await Ask(question, context, mode.Value);
+
+                // Con el modelo vacío puede fallar, pero no explicar otro mes ni a otra persona
+                if (mode != Model.EmptyPlan || answer.Contains('€'))
+                    AssertExplains(answer, _laura, 2025, 5, spanish, context, question);
+                else
+                    AssertNoAmounts(answer, question);
+            });
+            if (failure != null) failures.Add($"[{mode?.ToString() ?? "Correct"}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    // Tras otra consulta que no es una explicación, «anterior» vuelve a contarse desde hoy
+    [Fact]
+    public async Task P047_AfterAnotherQuery_ThePreviousChargeCountsFromToday()
+    {
+        const string question = "Explícame la cuota anterior de Laura Gomez";
+
+        foreach (var mode in new Model?[] { null, Model.MarkedWrong, Model.MarkedWrongPeriod, Model.EmptyPlan })
+        {
+            var context = await ExplainLaura(2025, 3);
+            await Ask("¿Qué gastos hubo en noviembre de 2026?", context, Model.UnmarkedExpenses);
+            Assert.DoesNotContain(ChargeExplanationRequestResolver.ExplanationField, context.LastProjection);
+
+            var answer = mode == null
+                ? await AskWithCorrectModel(question, context, _laura, 2026, 12)
+                : await Ask(question, context, mode.Value);
+
+            if (mode != Model.EmptyPlan || answer.Contains('€'))
+                AssertExplains(answer, _laura, 2026, 12, true, context, $"{question} [{mode?.ToString() ?? "Correct"}]");
+        }
+    }
+
+    // Sin «y», una persona sin nombrar: aclaración del inquilino, sin importes ni datos de Laura
+    [Theory]
+    [InlineData("Explícame la cuota anterior del nuevo")]
+    [InlineData("Explícame la cuota anterior del anterior")]
+    [InlineData("Explícame la cuota anterior del primero")]
+    [InlineData("Explícame la cuota anterior del segundo")]
+    [InlineData("Explícame la cuota anterior del último")]
+    [InlineData("Explícame la cuota anterior del que está ahora")]
+    [InlineData("Explícame la cuota anterior del que ya no está")]
+    [InlineData("Explícame la cuota anterior del segundo inquilino")]
+    [InlineData("Explícame la cuota anterior del último inquilino")]
+    [InlineData("Explícame la cuota anterior del inquilino que ya no está")]
+    [InlineData("Explícame la cuota anterior que paga el nuevo")]
+    [InlineData("Explícame la cuota anterior que pagó el otro")]
+    [InlineData("Explícame la cuota anterior para el nuevo")]
+    [InlineData("Explain the previous charge of the new one")]
+    [InlineData("Explain the other one's previous charge")]
+    [InlineData("Explain the last tenant's previous charge")]
+    [InlineData("Explain the previous charge the new one paid")]
+    [InlineData("Explícame la cuota anterior que pagaba el anterior")]
+    [InlineData("Explícame la cuota anterior que le toca al nuevo")]
+    [InlineData("Explícame la cuota anterior que debe el último")]
+    [InlineData("Explícame la cuota anterior que paga quien vive ahora")]
+    [InlineData("Explícame la cuota anterior que paga la nueva")]
+    [InlineData("Explain the previous charge the last one paid")]
+    [InlineData("Explain the previous charge the other one owes")]
+    public async Task P047_AdjacentChargeOfAnUnnamedPerson_AsksForTheTenant(string question)
+    {
+        var failures = new List<string>();
+        // null: modelo correcto que devuelve a Laura; (Model)(-1): modelo correcto sin inquilino
+        var noTenant = (Model?)(Model)(-1);
+        var modes = Enum.GetValues<Model>().Select(m => (Model?)m).Prepend(noTenant).Prepend(null);
+
+        foreach (var mode in modes)
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null ? await AskWithCorrectModel(question, context, _laura, 2025, 5)
+                    : mode == noTenant ? await AskWithCorrectModel(question, context, null, 2025, 5)
+                    : await Ask(question, context, mode.Value);
+
+                AssertNoAmounts(answer, question);
+                // «the new one»: vale la aclaración de nombre desconocido, que lista a los registrados
+                var unknownName = question == "Explain the previous charge of the new one"
+                    && answer.Contains("I cannot find a tenant named new", StringComparison.Ordinal);
+                if (unknownName)
+                {
+                    Assert.DoesNotContain("Period:", answer);
+                    Assert.DoesNotContain("Periodo:", answer);
+                    return;
+                }
+                if (mode == null || mode == noTenant || !IsUnusableModel(mode.Value))
+                    Assert.True(System.Text.RegularExpressions.Regex.IsMatch(answer, "¿De qué inquilino|Which tenant"),
+                        $"no pide el inquilino: {answer}");
+                Assert.DoesNotContain("Laura", answer);
+            });
+            var modeName = mode == null ? "CorrectLaura" : mode == noTenant ? "CorrectWithoutTenant" : mode.ToString();
+            if (failure != null) failures.Add($"[{modeName}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    // Sin «y», sin señalar a nadie: sigue siendo Laura y se cuenta desde el mes explicado
+    [Theory]
+    [InlineData("Explícame la cuota anterior", true)]
+    [InlineData("Explain the previous charge", false)]
+    [InlineData("Explícame la cuota anterior de ella", true)]
+    [InlineData("Explícame la cuota anterior de este inquilino", true)]
+    [InlineData("Explícame la cuota anterior de la habitación", true)]
+    [InlineData("Explícame la cuota anterior del piso", true)]
+    [InlineData("Explícame la cuota anterior, por favor", true)]
+    [InlineData("Explícame la cuota anterior otra vez", true)]
+    [InlineData("Explícame la cuota anterior de nuevo", true)]
+    [InlineData("Explícame la cuota anterior que no la entiendo", true)]
+    [InlineData("Explícame la cuota anterior, que no la entiendo", true)]
+    [InlineData("Explícame la anterior cuota", true)]
+    [InlineData("Explícame la cuota anterior, no la entiendo bien", true)]
+    [InlineData("Explain the previous charge, I don't understand it", false)]
+    [InlineData("¿Y la cuota anterior?", true)]
+    public async Task P047_AdjacentChargeWithoutAnotherPerson_KeepsTheExplainedTenant(string question, bool spanish)
+    {
+        await P047ExpectExplanation((2025, 6), question, _laura, 2025, 5, spanish);
+    }
+
+    // «Viene de los gastos» dice de dónde sale: no mueve el mes
+    [Fact]
+    public async Task P047_ChargeThatComesFromExpenses_DoesNotMoveToTheNextMonth()
+    {
+        const string question = "Explícame la cuota que viene de los gastos";
+        var failures = new List<string>();
+
+        foreach (var mode in Enum.GetValues<Model>().Select(m => (Model?)m).Prepend(null))
+        {
+            var context = await ExplainLaura(2025, 6);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null
+                    ? await AskWithCorrectModel(question, context, _laura, 2025, 6)
+                    : await Ask(question, context, mode.Value);
+
+                Assert.DoesNotContain("Periodo: julio de 2025", answer);
+                Assert.DoesNotContain("Period: July 2025", answer);
+                Assert.False(context.LastYear == 2025 && context.LastMonth == 7, $"contexto en julio de 2025: {answer}");
+            });
+            if (failure != null) failures.Add($"[{mode?.ToString() ?? "Correct"}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
+    public async Task P047_ChargeThatComesFromATenant_IsTheNextOneOfThatTenant()
+    {
+        await P047ExpectExplanation((2025, 6), "Explícame la cuota que viene de Marco", _marco, 2025, 7, true);
+    }
+
+    [Fact]
+    public async Task P047_PreviousChargeOfAStatedYear_KeepsTheExplainedTenantAndMonth()
+    {
+        await P047ExpectExplanation((2025, 6), "Explícame la cuota anterior de 2024", _laura, 2024, 6, true);
+    }
+
+    [Fact]
+    public async Task P047_PreviousChargeOfAStatedYear_WithoutEarlierExplanation_AsksForTheMonth()
+    {
+        const string question = "Explícame la cuota anterior de Laura Gomez de 2024";
+        var failures = new List<string>();
+
+        foreach (var mode in Enum.GetValues<Model>().Select(m => (Model?)m).Prepend(null))
+        {
+            var context = new AssistantContext();
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var answer = mode == null
+                    ? await AskWithCorrectModel(question, context, _laura, 2024, 12)
+                    : await Ask(question, context, mode.Value);
+
+                AssertNoAmounts(answer, question);
+                if (mode == null || !IsUnusableModel(mode.Value))
+                    Assert.Matches("¿De qué mes", answer);
+            });
+            if (failure != null) failures.Add($"[{mode?.ToString() ?? "Correct"}] {failure.Message}");
+        }
+
+        Assert.True(failures.Count == 0, question + "\n" + string.Join("\n", failures));
+    }
+
+    // Nombrar a otra persona registrada sigue llevando a esa persona
+    [Theory]
+    [InlineData("Explícame la cuota anterior de Marco Rinaldi", "Marco Rinaldi", true)]
+    [InlineData("Explícame la cuota anterior de Julio Vega", "Julio Vega", true)]
+    [InlineData("Explícame la cuota anterior de Abril Campos", "Abril Campos", true)]
+    [InlineData("Explícame la cuota anterior de Maria del Carmen", "Maria del Carmen Ruiz", true)]
+    [InlineData("Explain Marco Rinaldi's previous charge", "Marco Rinaldi", false)]
+    public async Task P047_AdjacentChargeOfANamedTenant_ExplainsThatTenant(string question, string fullName, bool spanish)
+    {
+        var tenant = fullName == _marco.FullName ? _marco
+            : fullName == _julio.FullName ? _julio
+            : AddTenant(fullName, 280.05m);
+
+        await P047ExpectExplanation((2025, 6), question, tenant, 2025, 5, spanish);
+    }
+
     // ---- Apoyo ----
 
     private enum Model

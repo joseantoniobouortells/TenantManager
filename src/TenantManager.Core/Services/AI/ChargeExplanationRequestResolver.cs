@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using TenantManager.App.Domain;
@@ -67,6 +68,15 @@ public static class ChargeExplanationRequestResolver
     // but not "el inquilino anterior" nor "la próxima vez"
     private const string PreviousWords = "(?:anterior|previ[oa]|previous)";
     private const string NextWords = "(?:siguiente|proxim[oa]|next|following)";
+    // Only next to the charge: "last" and "que viene" also go with months, years and other topics
+    private const string PreviousChargeWords = "(?:" + PreviousWords + "|pasada|last)";
+    private const string NextChargeWords = "(?:" + NextWords + "|que viene(?!" + OriginPattern + "))";
+
+    // "la cuota que viene de los gastos" says where it comes from, but "la cuota que viene de Marco" and
+    // "la cuota que viene del alquiler" are the next one
+    private const string OriginPattern =
+        @" a\b| del? (?:(?:el|las?|los|mis?|sus?|un[oa]?s?|est[oa]s|es[oa]s|otr[oa]s|sumar|repartir|dividir) ){0,3}(?!(?:alquiler|renta)\b)(?:"
+        + ChargeExplanationNameReader.OtherTopicWords + @"|luz|suministros?|conceptos?|calculos?|repartos?|datos|comunidad)\b";
     private const string ChargeBefore = @"\b(?:cuota|mensualidad) ";
     private const string ChargeAfter = @" (?:cuota|mensualidad|charge|one)\b";
     private const string UnstatedChargeBefore = @"(?:\b(?:la|the)|•(?:'s)?) ";
@@ -74,15 +84,74 @@ public static class ChargeExplanationRequestResolver
     private const string UnstatedChargeAfter =
         "(?= (?:" + ChargeExplanationNameReader.WordsAfterUnstatedCharge + @")\b| *(?:[^\w ]|$))";
 
-    // "¿Y la de Marco como la anterior?" only compares
+    // "¿Y la de Marco como la anterior?" and "¿Y por qué es más alta que la anterior?" only compare
     private const string NotCompared =
-        @"(?<!\b(?:como|igual (?:que|al?)|like|same as) (?:(?:en|in) )?(?:(?:la|el|the) )?(?:(?:cuota|mensualidad) )?)";
+        @"(?<!\b(?:como|igual (?:que|al?)|(?:mas|menos)(?: \w+)? que|(?:mayor|menor) que|like|same as|than) (?:(?:en|in) )?(?:(?:la|el|the) )?(?:(?:cuota|mensualidad) )?)";
     private const string PreviousChargePattern =
-        NotCompared + "(?:" + ChargeBefore + PreviousWords + @"\b|\b" + PreviousWords + ChargeAfter
-        + "|" + UnstatedChargeBefore + PreviousWords + UnstatedChargeAfter + ")";
+        NotCompared + "(?:" + ChargeBefore + PreviousChargeWords + @"\b|\b" + PreviousChargeWords + ChargeAfter
+        + "|" + UnstatedChargeBefore + PreviousChargeWords + UnstatedChargeAfter + ")";
     private const string NextChargePattern =
-        NotCompared + "(?:" + ChargeBefore + NextWords + @"\b|\b" + NextWords + ChargeAfter
-        + "|" + UnstatedChargeBefore + NextWords + UnstatedChargeAfter + ")";
+        NotCompared + "(?:" + ChargeBefore + NextChargeWords + @"\b|\b" + NextChargeWords + ChargeAfter
+        + "|" + UnstatedChargeBefore + NextChargeWords + UnstatedChargeAfter + ")";
+
+    // In a complete question only the first charge counts: "Explain why the charge is higher than the last one"
+    // asks for the current one
+    private const string BeforeFirstCharge = "^(?:(?!" + ChargePattern + ").)*?";
+
+    // The explained tenant is kept in "Explícame la cuota anterior" unless the question says whose charge it is.
+    // What can say it: "del nuevo", "of the last tenant", "the other one's", "for the new one", "his".
+    private const string OwnerPattern =
+        @"\b(?:del?|of)\b|\b(?:for|para) (?:el|las?|los?|the|an?|that|those)\b|\b(?:his|him|theirs?)\b|"
+        + PossessivePattern + @"|\b(?:inquilin[oa]s?|tenants?|personas?|people)\b";
+
+    // "que paga el nuevo", "que le toca al último", "the new one paid": an adjective used as a person. "Cuota" is
+    // feminine, so "la anterior" is only somebody next to a verb ("que debe la anterior"). Before a noun it is
+    // something else ("el último mes"), but "pago" is not in the list because it can be "pagó".
+    private const string PersonAdjectives =
+        "nuev[oa]|otr[oa]|anterior|previ[oa]|siguiente|proxim[oa]|primer[oa]|segund[oa]|tercer[oa]|ultim[oa]|actual";
+    private const string NoNounAfter =
+        @"\b(?! (?:mes(?:es)?|anos?|20\d{2}|MONTHS|cuota|mensualidad|vez|total|calculo|desglose|detalle|importe|concepto"
+        + @"|dato|paso|alquiler|renta|gasto|factura|saldo|balance|informe)\b)";
+    private const string AdjectiveAsPersonPattern =
+        @"(?<!\b(?:en|por|con) )\b(?:el|al|este|ese|aquel) (?:" + PersonAdjectives + "|que)" + NoNounAfter
+        + @"|\b(?:(?:pag(?:a|o|aba|ad[oa])|debe|debia)(?: ya| ahora)?(?: por)?|(?:correspond\w*|toca|tocaba) a) la (?:"
+        + PersonAdjectives + "|que)" + NoNounAfter
+        + @"|\bla (?:" + PersonAdjectives + @") (?:paga|pago|pagaba|debe|debia)\b"
+        + "|" + NotCompared + @"\bthe (?:new|other|first|second|third|current) one\b";
+
+    // Only if the question also says "charge": otherwise "the last one" is the charge itself
+    private const string AdjacentOneAsPersonPattern =
+        NotCompared + @"\bthe (?:" + PreviousChargeWords + "|" + NextWords + @") one\b";
+
+    // Nothing that tells one person from another can follow: "del inquilino", but not "del inquilino que ya no está"
+    private const string EndOfComplement =
+        @"(?=\W*(?:$|(?:en|in|con|with|por favor|porfa|please|otra vez|de nuevo|again|(?:(?:del?|of) )?20\d{2})\b))";
+
+    // Complements that do not point to anybody else. Any other one asks for the tenant.
+    private const string PeriodComplementPattern =
+        @"\b(?:del?|of|for|para) (?:(?:el|la|the|est[ea]|ese|aquel|this|that|mismo|same|ultimo|proximo|primer|last|next|previous|following|current) )*"
+        + @"(?:mes|month|ano|year|20\d{2}|MONTHS)\b(?:['’]s\b)?|\b(?:month|year|20\d{2}|MONTHS)['’]s\b|\bde hace\b";
+    private const string ChargeComplementPattern =
+        @"\b(?:del?|of|for) (?:(?:la|el|los|las|the|su|her|mi|my|esta|esa|this|that) )?(?:(?:" + PreviousChargeWords + "|" + NextWords + ") )?"
+        + @"(?:cuota|mensualidad|charge|importe|calculo|desglose|detalles?|total|conceptos?|gastos|suministros|amount|breakdown|calculation|details?|expenses)\b(?!['’]s)";
+    private const string SameTenantPattern =
+        @"\b(?:(?:del|(?:(?:de|of|for) )?(?:el|la|the|est[ea]|es[ea]|this|that))(?: mism[oa]| same)? (?:inquilin[oa]|tenant)"
+        + @"|(?:(?:de|of|for) )?(?:esta|esa|this|that)(?: misma| same)? (?:persona|person))(?:['’]s\b|" + EndOfComplement + ")";
+    private const string AdverbialPattern = @"\bde (?:donde|que|nuevo|forma|manera|modo)\b";
+
+    // "el desglose de la anterior": the charge itself, if it is not mentioned anywhere else
+    private const string UnstatedChargeComplementPattern =
+        @"\b(?:de|of) (?:la|the) (?:" + PreviousChargeWords + "|" + NextChargeWords + @")(?: one)?\b(?!['’]s)";
+
+    // "de la habitación", "del piso", "de ella" after the charge. Removed from the question as written, because the
+    // name reader takes them as somebody. With a capital letter they can be a name.
+    private const string NeutralComplementPattern =
+        @"(?<=\b(?i:cuota|mensualidad|anterior|previ[oa]|siguiente|pr[oó]xima|pasada|viene|charge|one)) "
+        + @"(?:(?:del?|of|for) (?:(?:la|el|the|est[ea]|this|su|her) )?(?<word>habitaci[oó]n|room|piso|vivienda|apartamento|flat|apartment|alquiler|renta|rent)"
+        + @"|(?:de|of|for) (?<word>ella|hers?))\b" + EndOfComplement;
+
+    // Only the accent tells the pronoun from the article, so it runs on the question as written
+    private const string HePattern = @"\b[éÉ][lL]\b";
 
     // "¿Y el inquilino anterior?" asks for a person, but "¿Y la del inquilino anterior?" asks for a charge.
     // "¿Y la próxima vez?" is not about a charge either.
@@ -182,6 +251,15 @@ public static class ChargeExplanationRequestResolver
         "noviembre|november|nov",
         "diciembre|december|dic|dec"
     };
+
+    private static readonly string AnyMonthPattern = "(?:" + string.Join("|", MonthPatterns) + ")";
+
+    private static readonly string NeutralPattern = string.Join("|",
+        PeriodComplementPattern.Replace("MONTHS", AnyMonthPattern),
+        ChargeComplementPattern, SameTenantPattern, AdverbialPattern);
+
+    private static readonly string AnotherPersonPattern =
+        OwnerPattern + "|" + AdjectiveAsPersonPattern.Replace("MONTHS", AnyMonthPattern);
 
     /// <summary>True when the wording itself asks to explain a charge, whatever the model says.</summary>
     public static bool IsRequestedByMessage(string userMessage)
@@ -337,10 +415,19 @@ public static class ChargeExplanationRequestResolver
         var tenantNames = GetTenantNames(modelPlan);
         var tenantName = tenantNames.Count == 1 ? tenantNames[0] : null;
 
-        // "¿Y cómo se calcula la cuota de noviembre?" goes on with the explanation; without "y" it is a new question
+        // "¿Y cómo se calcula la cuota de noviembre?" goes on with the explanation; without "y" it is a new question,
+        // although "Explícame la cuota anterior" also counts from the explained month and keeps its tenant
         bool isFollowUp = FollowsExplanation(context)
             && (!IsRequestedByMessage(userMessage) || StartsWithConnector(userMessage));
-        var reading = ChargeExplanationNameReader.Read(userMessage, tenants, context?.LastTenantId, isFollowUp);
+
+        // The previous or next charge without "y": the explained tenant is only kept if nobody else is pointed to
+        var question = string.Join(" ", userMessage.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Normalize(NormalizationForm.FormC);
+        bool isNewAdjacent = !StartsWithConnector(userMessage)
+            && GetAdjacentOffset(AiQueryService.NormalizeString(question), isFollowUp) != 0;
+        if (isNewAdjacent && FollowsExplanation(context)) question = WithoutNeutralComplement(question, tenants);
+
+        var reading = ChargeExplanationNameReader.Read(question, tenants, context?.LastTenantId, isFollowUp);
         var writtenName = reading.Name;
         var periodText = reading.PeriodText;
 
@@ -370,8 +457,10 @@ public static class ChargeExplanationRequestResolver
         else
         {
             // Nobody is named: only the tenant of the conversation is possible
-            bool isPrevious = isFollowUp
-                || (!reading.HasUnknownWords && tenantName != null && IsPreviousTenant(tenantName, context));
+            bool isPrevious = (!isNewAdjacent || !PointsToAnotherPerson(question))
+                && (isFollowUp
+                    || (isNewAdjacent && IsChargeOfExplainedTenant(question, periodText, context, tenants))
+                    || (!reading.HasUnknownWords && tenantName != null && IsPreviousTenant(tenantName, context)));
             tenantName = isPrevious ? tenants.FirstOrDefault(t => t.Id == context?.LastTenantId)?.FullName : null;
         }
 
@@ -416,6 +505,45 @@ public static class ChargeExplanationRequestResolver
 
     private static bool FollowsExplanation(AssistantContext? context) =>
         context?.LastProjection.Contains(ExplanationField, StringComparer.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// "Explícame la cuota anterior" right after an explanation. The names are read as in a follow-up, where any
+    /// unknown word is one: when in doubt, the tenant of the conversation is not used.
+    /// </summary>
+    private static bool IsChargeOfExplainedTenant(
+        string question, string periodText, AssistantContext? context, IReadOnlyList<Tenant> tenants) =>
+        FollowsExplanation(context)
+        && !StatesMonth(periodText)
+        && ChargeExplanationNameReader.Read(question, tenants, context!.LastTenantId, isFollowUp: true).Name == null;
+
+    /// <summary>
+    /// "Explícame la cuota anterior del nuevo" or "... que paga el nuevo": somebody who is not named. Any complement
+    /// that is not known to be neutral counts, so the tenant is asked for even if the model returns the one of the
+    /// conversation.
+    /// </summary>
+    private static bool PointsToAnotherPerson(string question)
+    {
+        var text = AiQueryService.NormalizeString(question);
+        bool statesCharge = Regex.IsMatch(text, ChargePattern);
+        var neutral = statesCharge ? NeutralPattern : NeutralPattern + "|" + UnstatedChargeComplementPattern;
+        return Regex.IsMatch(Regex.Replace(text, neutral, ","), AnotherPersonPattern)
+            || (statesCharge && Regex.IsMatch(text, AdjacentOneAsPersonPattern))
+            || Regex.IsMatch(question, HePattern);
+    }
+
+    /// <summary>Removes "de la habitación" or "de ella", unless a registered tenant has that word in the name.</summary>
+    private static string WithoutNeutralComplement(string question, IReadOnlyList<Tenant> tenants) =>
+        Regex.Replace(question, NeutralComplementPattern, match =>
+            tenants.Any(t => ChargeExplanationNameReader.HasWord(t.FullName, match.Groups["word"].Value)) ? match.Value : string.Empty);
+
+    /// <summary>-1 for the previous charge, 1 for the next one and 0 when the text asks for neither.</summary>
+    private static int GetAdjacentOffset(string text, bool isFollowUp)
+    {
+        var before = isFollowUp ? string.Empty : BeforeFirstCharge;
+        return Regex.IsMatch(text, before + PreviousChargePattern) ? -1
+            : Regex.IsMatch(text, before + NextChargePattern) ? 1
+            : 0;
+    }
 
     private static string WithoutLeadIn(string userMessage) =>
         Regex.Replace(AiQueryService.NormalizeString(userMessage), LeadInPattern, string.Empty);
@@ -472,9 +600,10 @@ public static class ChargeExplanationRequestResolver
 
         // A follow-up counts "the previous month" from the explained one; "last month" always counts from today
         var today = new DateTime(now.Year, now.Month, 1);
-        var reference = isFollowUp && context?.LastYear != null && context.LastMonth != null
+        var explained = FollowsExplanation(context) && context?.LastYear != null && context.LastMonth != null
             ? new DateTime(context.LastYear.Value, context.LastMonth.Value, 1)
             : today;
+        var reference = isFollowUp ? explained : today;
 
         // "¿Y la de hace un año?" keeps the explained month, so its year also counts from the explained one
         var yearsAgo = Regex.Match(text, YearsAgoPattern);
@@ -527,21 +656,22 @@ public static class ChargeExplanationRequestResolver
             }
         }
 
-        // Follow-ups without a month ("¿Y la de Marco?") keep the explained one, or the one next to it ("¿Y la cuota
-        // anterior?") unless that contradicts the stated year. Any other question means the current one.
-        if (isFollowUp)
+        // Follow-ups without a month ("¿Y la de Marco?") keep the explained one. "La cuota anterior" is the one next to
+        // it, also in a complete question, or next to the current one if nothing was explained, unless that
+        // contradicts the stated year. Any other question means the current one.
+        int offset = GetAdjacentOffset(text, isFollowUp);
+        if (isFollowUp && offset == 0
+            && Regex.IsMatch(text, UnclearAdjacentPattern) && !Regex.IsMatch(text, AdjacentTenantPattern))
         {
-            int offset = Regex.IsMatch(text, PreviousChargePattern) ? -1 : Regex.IsMatch(text, NextChargePattern) ? 1 : 0;
-            if (offset == 0 && Regex.IsMatch(text, UnclearAdjacentPattern) && !Regex.IsMatch(text, AdjacentTenantPattern))
-            {
-                clarification = AskForMonth(isSpanish);
-                return null;
-            }
+            clarification = AskForMonth(isSpanish);
+            return null;
+        }
 
-            var adjacent = reference.AddMonths(offset);
-            return statedYear == null || statedYear == adjacent.Year
-                ? (adjacent.Year, adjacent.Month)
-                : (statedYear.Value, reference.Month);
+        if (isFollowUp || offset != 0)
+        {
+            var adjacent = explained.AddMonths(offset);
+            if (statedYear == null || statedYear == adjacent.Year) return (adjacent.Year, adjacent.Month);
+            if (FollowsExplanation(context)) return (statedYear.Value, explained.Month);
         }
 
         if (statedYear.HasValue && statedYear != now.Year)
