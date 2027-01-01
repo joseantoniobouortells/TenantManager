@@ -62,6 +62,20 @@ Feature: Register expenses from an MCP client with confirmation in the applicati
   Scenario: Rows that cannot be registered
     Then income, internal transfers, refunds, other currencies and rows without category or period are refused
 
+  Scenario: The column mapping contradicts the file
+    Given a statement in USD with a currency column
+    When the client proposes its rows with a mapping that omits that column
+    Then it receives invalid_rows and no proposal is created
+
+  Scenario: An unmapped cell reveals what the movement is
+    Given a row whose unmapped cells show a transfer, a refund or an amount in another currency
+    When the client proposes that row
+    Then it receives invalid_rows and no proposal is created
+
+  Scenario: A EUR charge that shows its original amount in another currency
+    Then the statement row is refused
+    And the charge can be proposed as a single expense
+
   Scenario: Another property
     Then categories, duplicates and rows are checked only for the proposal's property
 
