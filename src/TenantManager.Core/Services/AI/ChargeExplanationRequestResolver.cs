@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TenantManager.App.Domain;
 
 namespace TenantManager.Core.Services.AI;
 
@@ -29,13 +30,44 @@ public static class ChargeExplanationRequestResolver
     private const string QuantityPattern = @"\b(?:cuant[oa]s?|how (?:much|many))\b";
     private const string RecalculationPattern = @"\b(?:recalcul\w*|calculo actual|datos actuales|current (?:calculation|data|rules))\b";
 
+    /// <summary>Numbers in words, from one to twenty-four.</summary>
+    internal const string NumberWordsPattern =
+        @"una?|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince"
+        + @"|dieciseis|diecisiete|dieciocho|diecinueve|veinte|veintiun[oa]?|veintidos|veintitres|veinticuatro"
+        + @"|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+        + @"|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ](?:one|two|three|four))?";
+
+    private const string SpanishTensPattern = "veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa";
+    private const string EnglishTensPattern = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
+
+    // The end of a longer number is not a number ("thirty-five months ago" is not five)
+    private const string NumberPattern =
+        @"(?<!\b(?:" + EnglishTensPattern + "|hundred(?: and)?|ciento|(?:" + SpanishTensPattern + @") y)[- ])(?<n>\d{1,3}|"
+        + NumberWordsPattern + ")";
+
+    /// <summary>A number of months in words, also above the ones that can be read ("thirty-five months").</summary>
+    internal const string LongNumberOfMonthsPattern =
+        @"\b(?:veinti(?:cinco|seis|siete|ocho|nueve)|(?:" + SpanishTensPattern + "|" + EnglishTensPattern + "|cien|ciento|hundred)"
+        + "(?:[- ](?:(?:y|and) )?(?:" + SpanishTensPattern + "|" + EnglishTensPattern + "|" + NumberWordsPattern + "))*)"
+        + @" (?:mes(?:es)?|months?)\b";
+
     private const string LastMonthPattern = @"\b(?:mes pasado|ultimo mes|last month)\b";
+    private const string MonthBeforeLastPattern = @"\b(?:(?<!ano )antepasado|month before last)\b";
+    private const string MonthsAgoPattern =
+        @"\bhace " + NumberPattern + @" mes(?:es)?\b|\b" + NumberPattern + @" (?:mes(?:es)? atras|months? ago)\b";
+    private const string PreviousMonthPattern = @"\b(?:mes (?:anterior|previo)|previous month)\b";
     private const string NextMonthPattern = @"\b(?:mes que viene|proximo mes|next month)\b";
-    private const string ThisMonthPattern = @"\b(?:mes actual|mes en curso|(?:este|del) mes(?! (?:anterior|siguiente|previo|\d))|(?:this|current) month)\b";
+    private const string FollowingMonthPattern = @"\b(?:mes siguiente|following month)\b";
+    private const string ThisMonthPattern =
+        @"\b(?:mes actual|mes en curso|este mismo mes|(?:este|del) mes(?! (?:anterior|siguiente|previo|\d))|(?:this|current|this same) month)\b";
+    private const string SameMonthPattern = @"\b(?:(?:ese|aquel|mismo) mes|(?:that|same) month)\b";
     private const string OtherMonthPattern = @"\b(?:mes|meses|months?)\b";
+
+    private const string YearsAgoPattern = @"\bhace " + NumberPattern + @" anos?\b|\b" + NumberPattern + @" years? ago\b";
     private const string RelativePeriodPattern =
-        @"\b(?:mes (?:anterior|previo|siguiente|\d{1,2})|(?:previous|following) month|hace .*\bmes(?:es)?|months? ago"
-        + @"|ano pasado|ano que viene|proximo ano|este ano|(?:last|next|this) year)\b";
+        @"\b(?:antepasado|before last|mes (?:anterior|previo|siguiente|\d{1,2})|(?:previous|following) month"
+        + @"|hace .*\b(?:mes(?:es)?|anos?)|mes(?:es)? atras|(?:months?|years?) ago"
+        + @"|ano (?:pasado|anterior|siguiente|que viene)|proximo ano|este ano|(?:last|next|this|previous|following) year)\b";
 
     // "¿A que mes corresponde?", "¿Es de este mes?", "Was that last month?": about the answer already given
     private const string PreviousAnswerPattern =
@@ -47,7 +79,60 @@ public static class ChargeExplanationRequestResolver
         + @"|^\W*and (?!(?:what|that|it|who)\b)\w+(?: \w+)*['’]s\b"
         + @"|^\W*(?:and )?(?:what|how) about (?!(?:the|that|it)\b)\w";
 
-    private const string NameParticlePattern = @"^(?:de|del|la|las|los|el|y|da|do|dos|van|von)$";
+    // Courtesy words before a follow-up ("Vale, ¿y la de Marco?")
+    internal const string LeadInPattern = @"^\W*(?:(?:vale|ok|okay|gracias|perfecto|bien|thanks|thank you|great)\b\W*)+";
+    private const string ConnectorPattern = @"^\W*(?:y|and|ahora|now)\b";
+    private const string TheOneOfPattern = @"\b(?:la|el) del?\b|\b(?:that|the one) (?:of|for|from)\b";
+    private const string StartsWithTheOneOfPattern = @"^\W*(?:y |ahora )?(?:la|el)(?: cuota| mensualidad)? del?\b";
+    private const string WhatAboutPattern = @"^\W*(?:and )?(?:what|how) about\b";
+    private const string ShowPattern =
+        @"^\W*(?:(?:por favor|please|puedes|podrias|can you|could you)\b\W*)*"
+        + @"(?:muestr[ae]|mostrar|ensen[ae]|ensenar|quiero|dame|show|give me|i want)(?:me|nos)?\b";
+    private const string PossessivePattern = @"\b(?!(?:what|it|that|let|how|who|there|here)\b)\w+['’]s\b";
+
+    // Questions about something else that could look like a follow-up ("¿Y el de los gastos de noviembre?")
+    private const string OtherQuestionPattern =
+        @"\b(?:donde|cuando|where|when|habitacion(?:es)?|cuartos?|rooms?|contratos?|contracts?|comunidad|la luz|"
+        + ChargeExplanationNameReader.OtherTopicWords + @")\b";
+
+    // "¿Y por qué?" is not a follow-up by its wording, but it is not about another topic either
+    private const string WhyPattern = @"\b(?:porque|por que|why)\b";
+
+    // Nouns of other queries. They do not matter in a connected question about the charge ("¿Y el total de la cuota?").
+    private const string OtherSubjectPattern =
+        @"\b(?:cuotas|mensualidades|charges|inquilinos|inquilinas|tenants|ocupacion|occupancy|ocupad[oa]s?|vacantes?|vacanc(?:y|ies)"
+        + @"|telefonos?|moviles|movil|phones?|correos?|e-?mails?|mail|direccion(?:es)?|address(?:es)?|contactos?|contacts?"
+        + @"|dni|nie|iban|pasaportes?|passports?|documentos?|documents?|resumen(?:es)?|summary|totales|totals|historial|historico|history"
+        + @"|evolucion|estadisticas?|statistics|stats|viviendas?|propiedad(?:es)?|propert(?:y|ies)|fechas?|dates?)\b"
+        + @"|\b(?:el|the) total\b|^\W*(?:y|and) total\b";
+
+    private static readonly string[][] NumberWords =
+    {
+        new[] { "un", "una", "uno", "a", "an", "one" },
+        new[] { "dos", "two" },
+        new[] { "tres", "three" },
+        new[] { "cuatro", "four" },
+        new[] { "cinco", "five" },
+        new[] { "seis", "six" },
+        new[] { "siete", "seven" },
+        new[] { "ocho", "eight" },
+        new[] { "nueve", "nine" },
+        new[] { "diez", "ten" },
+        new[] { "once", "eleven" },
+        new[] { "doce", "twelve" },
+        new[] { "trece", "thirteen" },
+        new[] { "catorce", "fourteen" },
+        new[] { "quince", "fifteen" },
+        new[] { "dieciseis", "sixteen" },
+        new[] { "diecisiete", "seventeen" },
+        new[] { "dieciocho", "eighteen" },
+        new[] { "diecinueve", "nineteen" },
+        new[] { "veinte", "twenty" },
+        new[] { "veintiun", "veintiuno", "veintiuna", "twenty one" },
+        new[] { "veintidos", "twenty two" },
+        new[] { "veintitres", "twenty three" },
+        new[] { "veinticuatro", "twenty four" }
+    };
 
     private static readonly string[] MonthPatterns =
     {
@@ -77,9 +162,11 @@ public static class ChargeExplanationRequestResolver
 
     /// <summary>
     /// True when the wording asks for it, or when the model marks it and the question is not about
-    /// who owes or how much was paid.
+    /// who owes or how much was paid. After an explanation the model tends to repeat the mark, so there it does
+    /// not count either when the question is about another topic ("What about occupancy?").
     /// </summary>
-    public static bool IsRequested(string userMessage, SemanticQueryPlan plan, SemanticRequest? request)
+    public static bool IsRequested(
+        string userMessage, SemanticQueryPlan plan, SemanticRequest? request, AssistantContext? context)
     {
         if (IsRequestedByMessage(userMessage)) return true;
 
@@ -90,7 +177,8 @@ public static class ChargeExplanationRequestResolver
         var msg = AiQueryService.NormalizeString(userMessage);
         return !Regex.IsMatch(msg, WhoPattern)
             && !Regex.IsMatch(msg, WhichMonthPattern)
-            && (AsksToExplain(msg) || !Regex.IsMatch(msg, QuantityPattern));
+            && (AsksToExplain(msg) || !Regex.IsMatch(msg, QuantityPattern))
+            && !(FollowsExplanation(context) && IsAboutAnotherTopic(WithoutLeadIn(userMessage)));
     }
 
     public static bool HasExplanation(SemanticQueryPlan plan) =>
@@ -110,6 +198,77 @@ public static class ChargeExplanationRequestResolver
             && (StatesPeriod(msg) || Regex.IsMatch(msg, AnotherChargePattern));
     }
 
+    /// <summary>
+    /// True when the previous answer was an explanation and the wording alone is enough to know that it asks for
+    /// another one ("¿Y la del mes pasado?", "And Marco's?"). Such a question is resolved without the model.
+    /// </summary>
+    public static bool IsRecognizedFollowUp(string userMessage, AssistantContext? context, IReadOnlyList<Tenant> tenants)
+    {
+        if (!FollowsExplanation(context)) return false;
+        if (IsRequestedByMessage(userMessage)) return StartsWithConnector(userMessage);
+
+        var msg = WithoutLeadIn(userMessage);
+        if (Regex.IsMatch(msg, WhichMonthPattern)
+            || Regex.IsMatch(msg, PreviousAnswerPattern)
+            || Regex.IsMatch(msg, WhoPattern)
+            || Regex.IsMatch(msg, QuantityPattern)
+            || Regex.IsMatch(msg, WhyPattern)
+            || IsAboutAnotherTopic(msg)) return false;
+
+        bool mentionsCharge = Regex.IsMatch(msg, ChargePattern);
+        bool isConnected = Regex.IsMatch(msg, ConnectorPattern);
+
+        if (Regex.IsMatch(msg, StartsWithTheOneOfPattern)) return true;
+        if (AsksToExplain(msg) && Regex.IsMatch(msg, TheOneOfPattern)) return true;
+
+        isConnected |= Regex.IsMatch(msg, WhatAboutPattern);
+        bool asksToShow = Regex.IsMatch(msg, ShowPattern);
+
+        // "And Marco's?" and "And Marco's November charge?", but not "And Marco's phone number?"
+        var possessive = Regex.Matches(msg, PossessivePattern).LastOrDefault();
+        if (possessive != null)
+        {
+            if (!ChargeExplanationNameReader.HasOnlyChargeAndPeriod(msg[(possessive.Index + possessive.Length)..]))
+            {
+                if (!mentionsCharge) return false;
+            }
+            else if (isConnected || asksToShow || AsksToExplain(msg)) return true;
+        }
+
+        var reading = ChargeExplanationNameReader.Read(userMessage, tenants, context!.LastTenantId, isFollowUp: true);
+        if (reading.Name == null)
+        {
+            // "And thirty-five months ago?" asks for a month, although it has to be clarified
+            return StatesMonth(msg)
+                || Regex.IsMatch(msg, LongNumberOfMonthsPattern)
+                || (isConnected && mentionsCharge)
+                || (StatesPeriod(msg) && (mentionsCharge || Regex.IsMatch(msg, TheOneOfPattern)));
+        }
+        if (Regex.IsMatch(msg, TheOneOfPattern + @"|\w['’]s\W*$")) return true; // "¿Qué tal la de Marco?"
+        if (asksToShow && mentionsCharge) return true; // "Muéstrame la cuota de Marco"
+
+        // "¿Y Marco?", "¿y marco rinaldi en noviembre?", "What about Marco?", "And the charge for Marco?"
+        return isConnected
+            && (mentionsCharge
+                || reading.HasOnlyNameAndPeriod
+                || reading.Name.Split(' ').All(word => char.IsUpper(word[0]))
+                || ChargeExplanationNameReader.FindTenant(reading.Name, tenants, isSpanish: true, out _) != null);
+    }
+
+    /// <summary>Language of a recognized follow-up ("es"/"en"), or null when it is not conclusive.</summary>
+    public static string? DetectFollowUpLanguage(string userMessage)
+    {
+        if (userMessage.Contains('¿')) return "es";
+
+        var msg = WithoutLeadIn(userMessage);
+        if (Regex.IsMatch(msg, @"^\W*(?:y|ahora)\b")) return "es";
+        if (Regex.IsMatch(msg, @"^\W*(?:and|now|what|how)\b")) return "en";
+
+        bool spanish = Regex.IsMatch(msg, @"\b(?:la|el|del?|mes|meses|cuota|mensualidad)\b");
+        bool english = Regex.IsMatch(msg, @"\b(?:the|for|of|months?|charge)\b|['’]s\b");
+        return spanish == english ? DetectLanguage(userMessage) : spanish ? "es" : "en";
+    }
+
     /// <summary>Language of the wording ("es"/"en"), or null when it is not conclusive.</summary>
     public static string? DetectLanguage(string userMessage)
     {
@@ -124,14 +283,17 @@ public static class ChargeExplanationRequestResolver
         (DetectLanguage(userMessage) ?? request?.Language ?? modelPlan.Language).Equals("es", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Builds the canonical plan. Returns null and a clarification when the month cannot be determined.
-    /// A missing or ambiguous tenant is resolved later by the executor, inside the active property.
+    /// Builds the canonical plan. Returns null and a clarification when the month cannot be determined, or when a
+    /// word can be both the month and a tenant, or when the question names somebody who is not exactly one of the
+    /// registered tenants. The tenant comes from the question or from the conversation; the one returned by the
+    /// model is never enough. Without a tenant, the executor asks for it.
     /// </summary>
     public static SemanticQueryPlan? BuildPlan(
         string userMessage,
         SemanticQueryPlan modelPlan,
         SemanticRequest? request,
         AssistantContext? context,
+        IReadOnlyList<Tenant> tenants,
         DateTimeOffset now,
         out string? clarification)
     {
@@ -141,11 +303,46 @@ public static class ChargeExplanationRequestResolver
         var tenantNames = GetTenantNames(modelPlan);
         var tenantName = tenantNames.Count == 1 ? tenantNames[0] : null;
 
-        bool isSelfContained = IsRequestedByMessage(userMessage);
-        var periodText = tenantName == null ? msg : RemoveTenantName(msg, tenantName, isSelfContained, context);
+        // "¿Y cómo se calcula la cuota de noviembre?" goes on with the explanation; without "y" it is a new question
+        bool isFollowUp = FollowsExplanation(context)
+            && (!IsRequestedByMessage(userMessage) || StartsWithConnector(userMessage));
+        var reading = ChargeExplanationNameReader.Read(userMessage, tenants, context?.LastTenantId, isFollowUp);
+        var writtenName = reading.Name;
+        var periodText = reading.PeriodText;
+
+        if (reading.AmbiguousWord is { } word)
+        {
+            // In a complete question the model can tell the person from the month ("Explícame la cuota de Julio")
+            if (isFollowUp || tenantName == null || !ChargeExplanationNameReader.HasWord(tenantName, word))
+            {
+                clarification = isSpanish
+                    ? $"«{word}» puede ser el mes o un inquilino. Indica el mes y el nombre del inquilino."
+                    : $"\"{word}\" can be the month or a tenant. Please state both the month and the tenant's name.";
+                return null;
+            }
+            writtenName = word;
+            periodText = ChargeExplanationNameReader.WithoutWord(periodText, word);
+        }
+
+        if (reading.AsksForUnnamedPerson)
+        {
+            tenantName = null;
+        }
+        else if (writtenName != null)
+        {
+            tenantName = ChargeExplanationNameReader.FindTenant(writtenName, tenants, isSpanish, out clarification)?.FullName;
+            if (tenantName == null) return null;
+        }
+        else
+        {
+            // Nobody is named: only the tenant of the conversation is possible
+            bool isPrevious = isFollowUp
+                || (!reading.HasUnknownWords && tenantName != null && IsPreviousTenant(tenantName, context));
+            tenantName = isPrevious ? tenants.FirstOrDefault(t => t.Id == context?.LastTenantId)?.FullName : null;
+        }
 
         var period = ResolvePeriod(
-            periodText, isSelfContained, modelPlan, request, context, now, isSpanish, out clarification);
+            periodText, isFollowUp, modelPlan, request, context, now, isSpanish, out clarification);
         if (period == null) return null;
 
         var plan = new SemanticQueryPlan
@@ -167,53 +364,59 @@ public static class ChargeExplanationRequestResolver
     private static bool AsksToExplain(string msg) =>
         Regex.IsMatch(msg, SpanishExplainPattern) || Regex.IsMatch(msg, EnglishExplainPattern);
 
+    /// <summary>True when a question without lead-in words is about other data, not about the charge.</summary>
+    private static bool IsAboutAnotherTopic(string msg) =>
+        Regex.IsMatch(msg, OtherQuestionPattern)
+        || (Regex.IsMatch(msg, OtherSubjectPattern)
+            && !(Regex.IsMatch(msg, ConnectorPattern) && Regex.IsMatch(msg, ChargePattern)))
+        || StatesOnlyAYear(msg);
+
+    /// <summary>A year alone does not ask for another charge ("And in 2026?").</summary>
+    private static bool StatesOnlyAYear(string msg) =>
+        Regex.IsMatch(msg, @"\b(?:20\d{2}|anos?|years?)\b(?!['’]s)")
+        && !StatesMonth(msg)
+        && !Regex.IsMatch(msg, OtherMonthPattern)
+        && !Regex.IsMatch(msg, ChargePattern + "|" + TheOneOfPattern)
+        && ChargeExplanationNameReader.HasOnlyChargeAndPeriod(Regex.Replace(msg, @"\b(?:el|the)\b", string.Empty));
+
     private static bool FollowsExplanation(AssistantContext? context) =>
         context?.LastProjection.Contains(ExplanationField, StringComparer.OrdinalIgnoreCase) == true;
 
-    private static bool StatesPeriod(string text) =>
-        GetMonths(text).Count > 0
-        || Regex.IsMatch(text, @"\b20\d{2}\b")
-        || Regex.IsMatch(text, LastMonthPattern)
-        || Regex.IsMatch(text, NextMonthPattern)
-        || Regex.IsMatch(text, ThisMonthPattern)
-        || Regex.IsMatch(text, RelativePeriodPattern);
+    private static string WithoutLeadIn(string userMessage) =>
+        Regex.Replace(AiQueryService.NormalizeString(userMessage), LeadInPattern, string.Empty);
 
-    /// <summary>
-    /// A tenant can be called like a month ("Julio Vega"), so one mention of the name is taken out before reading
-    /// the period. The model may return more words than the user wrote: the longest part of the name found in the
-    /// text is the mention and, between equal lengths, the one that is not a month ("la cuota de julio de Vega").
-    /// </summary>
-    private static string RemoveTenantName(string msg, string tenantName, bool isSelfContained, AssistantContext? context)
+    private static bool StartsWithConnector(string userMessage) =>
+        Regex.IsMatch(WithoutLeadIn(userMessage), ConnectorPattern);
+
+    private static bool IsPreviousTenant(string tenantName, AssistantContext? context)
     {
-        var words = AiQueryService.NormalizeString(tenantName).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var mention = Enumerable.Range(0, words.Length)
-            .SelectMany(start => Enumerable.Range(1, words.Length - start)
-                .Select(length => words.Skip(start).Take(length).ToArray()))
-            .Where(part => !part.All(word => Regex.IsMatch(word, NameParticlePattern)))
-            .OrderByDescending(part => part.Length)
-            .ThenBy(part => GetMonths(string.Join(" ", part)).Count)
-            .Select(part => string.Join(" ", part))
-            .FirstOrDefault(part => Regex.IsMatch(msg, WholeWords(part)));
-        if (mention == null) return msg;
-
-        var text = new Regex(WholeWords(mention)).Replace(msg, " ", 1);
-
-        // "¿Y la de julio?" right after explaining a charge of Julio Vega asks for the month, not for him again
-        var lastTenantWords = AiQueryService.NormalizeString(context?.LastTenantDisplayName ?? string.Empty).Split(' ');
-        bool isMonthOfSameTenant = !isSelfContained
-            && FollowsExplanation(context)
-            && !mention.Contains(' ')
-            && GetMonths(mention).Count > 0
-            && !StatesPeriod(text)
-            && words.All(word => lastTenantWords.Contains(word));
-        return isMonthOfSameTenant ? msg : text;
+        var previousWords = AiQueryService.NormalizeString(context?.LastTenantDisplayName ?? string.Empty).Split(' ');
+        return AiQueryService.NormalizeString(tenantName).Split(' ').All(word => previousWords.Contains(word));
     }
 
-    private static string WholeWords(string text) => $@"\b{Regex.Escape(text)}\b";
+    private static bool StatesPeriod(string text) =>
+        StatesMonth(text)
+        || Regex.IsMatch(text, @"\b20\d{2}\b")
+        || Regex.IsMatch(text, RelativePeriodPattern);
+
+    /// <summary>True when the text states a month, by its name or counted from another one.</summary>
+    internal static bool StatesMonth(string text) =>
+        GetMonths(text).Count > 0
+        || Regex.IsMatch(text, LastMonthPattern)
+        || Regex.IsMatch(text, MonthBeforeLastPattern)
+        || Regex.IsMatch(text, MonthsAgoPattern)
+        || Regex.IsMatch(text, PreviousMonthPattern)
+        || Regex.IsMatch(text, NextMonthPattern)
+        || Regex.IsMatch(text, FollowingMonthPattern)
+        || Regex.IsMatch(text, ThisMonthPattern);
+
+    /// <summary>True when the word that starts at <paramref name="index"/> is the name of a month.</summary>
+    internal static bool IsMonthAt(string text, int index) =>
+        MonthPatterns.Any(pattern => new Regex($@"\G(?:{pattern})\b").IsMatch(text, index));
 
     private static (int Year, int Month)? ResolvePeriod(
         string text,
-        bool isSelfContained,
+        bool isFollowUp,
         SemanticQueryPlan modelPlan,
         SemanticRequest? request,
         AssistantContext? context,
@@ -232,44 +435,67 @@ public static class ChargeExplanationRequestResolver
             return null;
         }
 
+        // A follow-up counts "the previous month" from the explained one; "last month" always counts from today
+        var today = new DateTime(now.Year, now.Month, 1);
+        var reference = isFollowUp && context?.LastYear != null && context.LastMonth != null
+            ? new DateTime(context.LastYear.Value, context.LastMonth.Value, 1)
+            : today;
+
+        // "¿Y la de hace un año?" keeps the explained month, so its year also counts from the explained one
+        var yearsAgo = Regex.Match(text, YearsAgoPattern);
+        int yearsAgoFrom = isFollowUp && !StatesMonth(text) ? reference.Year : now.Year;
         int? statedYear = years.Count == 1 ? years[0]
+            : yearsAgo.Success ? yearsAgoFrom - ParseNumber(yearsAgo)
+            : Regex.IsMatch(text, @"\b(?:ano antepasado|year before last)\b") ? now.Year - 2
             : Regex.IsMatch(text, @"\b(?:ano pasado|last year)\b") ? now.Year - 1
             : Regex.IsMatch(text, @"\b(?:ano que viene|proximo ano|next year)\b") ? now.Year + 1
             : Regex.IsMatch(text, @"\b(?:este ano|this year)\b") ? now.Year
+            : Regex.IsMatch(text, @"\b(?:ano anterior|previous year)\b") ? reference.Year - 1
+            : Regex.IsMatch(text, @"\b(?:ano siguiente|following year)\b") ? reference.Year + 1
+            : Regex.IsMatch(text, @"\b(?:(?:ese|aquel|mismo) ano|(?:that|same) year)\b") ? reference.Year
             : null;
 
-        // Same criterion as the other queries: year from the model, then the conversation, then today
-        int inferredYear = statedYear
-            ?? GetModelNumber(modelPlan, "year", now.Year, 2000, 2100)
-            ?? InRange(request?.Period.Year, 2000, 2100)
-            ?? context?.LastYear
-            ?? now.Year;
+        int InferYear(int month) => isFollowUp ? ClosestYear(month, reference) : LatestYear(month, today);
 
-        if (months.Count == 1) return (inferredYear, months[0]);
+        if (months.Count == 1) return (statedYear ?? InferYear(months[0]), months[0]);
 
-        var firstOfMonth = new DateTime(now.Year, now.Month, 1);
-        if (Regex.IsMatch(text, LastMonthPattern))
-        {
-            var previous = firstOfMonth.AddMonths(-1);
-            return (previous.Year, previous.Month);
-        }
-        if (Regex.IsMatch(text, NextMonthPattern))
-        {
-            var next = firstOfMonth.AddMonths(1);
-            return (next.Year, next.Month);
-        }
+        var monthsAgo = Regex.Match(text, MonthsAgoPattern);
+        DateTime? relative = monthsAgo.Success ? today.AddMonths(-ParseNumber(monthsAgo))
+            : Regex.IsMatch(text, MonthBeforeLastPattern) ? today.AddMonths(-2)
+            : Regex.IsMatch(text, LastMonthPattern) ? today.AddMonths(-1)
+            : Regex.IsMatch(text, NextMonthPattern) ? today.AddMonths(1)
+            : Regex.IsMatch(text, PreviousMonthPattern) ? reference.AddMonths(-1)
+            : Regex.IsMatch(text, FollowingMonthPattern) ? reference.AddMonths(1)
+            : null;
+        if (relative.HasValue) return (relative.Value.Year, relative.Value.Month);
         if (Regex.IsMatch(text, ThisMonthPattern)) return (statedYear ?? now.Year, now.Month);
 
-        // "hace dos meses", "mes 11": only the model can interpret them. Follow-ups to an explanation
-        // ("¿Y la de Marco?") keep its month. Any other question without a month means the current one.
-        bool isFollowUp = !isSelfContained && FollowsExplanation(context);
-        if (isFollowUp || Regex.IsMatch(text, OtherMonthPattern))
+        // "hace unos meses", "el primer mes": only the model can interpret them, so its year goes with its month
+        bool isExplainedMonth = isFollowUp && Regex.IsMatch(text, SameMonthPattern);
+        if (!isExplainedMonth && Regex.IsMatch(text, OtherMonthPattern))
         {
             var modelMonth = GetModelNumber(modelPlan, "month", now.Month, 1, 12)
-                ?? InRange(request?.Period.Month, 1, 12)
-                ?? (isFollowUp ? context?.LastMonth : null);
-            if (modelMonth.HasValue) return (inferredYear, modelMonth.Value);
+                ?? InRange(request?.Period.Month, 1, 12);
+            if (modelMonth.HasValue)
+            {
+                var year = statedYear
+                    ?? GetModelNumber(modelPlan, "year", now.Year, 2000, 2100)
+                    ?? InRange(request?.Period.Year, 2000, 2100)
+                    ?? InferYear(modelMonth.Value);
+                return (year, modelMonth.Value);
+            }
+
+            if (isFollowUp)
+            {
+                clarification = isSpanish
+                    ? "¿De qué mes quieres que explique la cuota?"
+                    : "Which month's charge do you want me to explain?";
+                return null;
+            }
         }
+
+        // Follow-ups without a month ("¿Y la de Marco?") keep the explained one. Any other question means the current one.
+        if (isFollowUp) return (statedYear ?? reference.Year, reference.Month);
 
         if (statedYear.HasValue && statedYear != now.Year)
         {
@@ -280,6 +506,30 @@ public static class ChargeExplanationRequestResolver
         }
 
         return (now.Year, now.Month);
+    }
+
+    /// <summary>Year of the latest occurrence of the month, up to the next calendar month.</summary>
+    private static int LatestYear(int month, DateTime today)
+    {
+        var limit = today.AddMonths(1);
+        return month <= limit.Month ? limit.Year : limit.Year - 1;
+    }
+
+    /// <summary>Year that puts the month closest to the reference. At exactly six months, the earlier one is used.</summary>
+    private static int ClosestYear(int month, DateTime reference)
+    {
+        int distance = month - reference.Month;
+        return distance >= 6 ? reference.Year - 1
+            : distance < -6 ? reference.Year + 1
+            : reference.Year;
+    }
+
+    private static int ParseNumber(Match match)
+    {
+        var number = match.Groups["n"].Value.Replace('-', ' ');
+        return int.TryParse(number, out var value)
+            ? value
+            : Array.FindIndex(NumberWords, words => words.Contains(number)) + 1;
     }
 
     private static List<int> GetMonths(string text)
@@ -293,6 +543,11 @@ public static class ChargeExplanationRequestResolver
         foreach (Match m in Regex.Matches(text, @"\b20\d{2}[-/](0?[1-9]|1[0-2])\b|\b(0?[1-9]|1[0-2])[-/]20\d{2}\b"))
         {
             months.Add(int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+        }
+
+        foreach (Match m in Regex.Matches(text, @"\b(?:mes|month) (0?[1-9]|1[0-2])\b"))
+        {
+            months.Add(int.Parse(m.Groups[1].Value));
         }
         return months.ToList();
     }
