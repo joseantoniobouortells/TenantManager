@@ -1,116 +1,140 @@
+<div align="center">
+
+<img src="assets/app-icon.png" alt="" width="96">
+
 # Tenant Manager
 
-A local-first, cross-platform desktop application for managing properties, rooms, tenants, contracts (including PDF storage), expenses, and monthly payments.
+**Free, open-source desktop app for landlords who rent by the room or by the property.**<br>
+Tenants, contracts, shared bills and rent payments in one place, stored on your own computer.
 
-**Status:** Early MVP / Work in progress
+[![Latest release](https://img.shields.io/github/v/release/joseantoniobouortells/TenantManager)](https://github.com/joseantoniobouortells/TenantManager/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platforms: Windows, macOS, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
-## Goal
+**[Download for Windows, macOS or Linux](https://github.com/joseantoniobouortells/TenantManager/releases/latest)**
 
-Provide individual property owners with a clean, visually rich, and secure tool to centralize multi-property management, room occupancy, tenant information, rental contract documents, expenses, and payment tracking — all stored locally without cloud dependencies.
+</div>
 
-## Tech stack
+![Dashboard with occupancy, payment status, estimated income, income and expenses per month, and pending payments](docs/images/dashboard.png)
 
-- **.NET 10** with C#
-- **Avalonia** (cross-platform desktop UI, v12.0.4)
-- **SQLite** (local database via SQLitePCLRaw)
-- **Entity Framework Core** (data access via EF Core Sqlite 10.0.x with migrations)
+## Why Tenant Manager
 
-## Current Scope
+- **Free.** MIT licensed, with no subscription and no limit on properties or tenants.
+- **Local.** Your data lives in a single database file on your computer. There is no account, no cloud and no telemetry.
+- **Made for shared homes.** Rent out rooms and garage spots separately, and split each bill between tenants by percentage.
+- **Every charge can be explained.** See which bills make up an amount, and what share of each one the tenant pays.
 
-- **Multi-Property Management:** Create, edit, and deactivate properties (all lists, rooms, and payments are dynamically filtered by the active property).
-- **Room Management:** CRUD operations, room active status, base rent fallback, and property mapping.
-- **Tenant Management:** CRUD operations, contact info, Move-in/out dates, security deposits, room assignments, active status, and property mapping.
-- **Contract & Extensions Management:**
-  - Link contracts and contract extensions to tenants and properties.
-  - **Contract PDF Storage:** Upload and store contract/extension PDF files directly in the database as binary data (`FileContent`).
-  - Validation of local contract file existence.
-  - Direct opening of contract PDFs using default system viewers.
-- **Expenses & Invoice Management:**
-  - Register expense invoices by property, type, date, and amount.
-  - **Invoice PDF Storage:** Upload, clear, and open attached PDF invoice files stored directly in the database.
-- **Monthly Payments:**
-  - Automated batch generation of monthly payments for active tenants.
-  - Expected rent and expense calculation based on active contract/extension details (fixed or variable expense splitting).
-  - Tracking of payments by status (Paid, Pending, Partial, Late, Waived), paid dates, and amount.
-  - Keyboard-driven multi-selection deletion (Delete/Backspace).
-- **Dashboard:**
-  - Room occupancy circular progress rings.
-  - Monthly income collection progress rings (expected vs. collected).
-  - Native vector-based Donut Chart showing total payment status distribution.
-  - Warning/Alert lists for pending payments, available rooms, and missing contract files.
-- **Internationalization (i18n):** Complete localized UI support for both English and Spanish (switchable at runtime).
-- **Settings Persistence:** Locally persisted JSON settings for active property, language, and general options.
+## Features
 
-## Out of Scope (For Now)
+### Know who owes what
 
-- CRM for candidate tenants.
-- User accounts, authentication, or login.
-- Cloud synchronization or online backups.
-- HTTP API or separate backend.
-- Mobile application.
-- Digital signatures or automatic contract generation.
-- Online payments or bank integration.
+Pending rent is worked out from your active contracts, so you don't have to create charges each month. Record full or partial payments, and credit carries over to the next one. The app can also show a desktop notification when rent is pending.
 
-## Installation
+![Payments screen with one pending payment and the payment history](docs/images/payments.png)
 
-The application is distributed as a self-contained executable for Windows, macOS, and Linux. You can download the latest version from the [Releases](../../releases) page.
+### Explain any charge
 
-### Windows
-1. Download the `TenantManager-Windows-x64.msi` installer.
-2. Double-click the `.msi` file and follow the setup wizard.
-3. The application will be installed in your Program Files and a shortcut will be added to your Start Menu.
+Each amount breaks down into rent and the tenant's share of every bill. This helps when someone asks why this month costs more.
 
-### macOS (Apple Silicon & Intel)
-1. Download `TenantManager-macOS-ARM64.pkg` (Apple Silicon) or `TenantManager-macOS-Intel.pkg` (Intel).
-2. Double-click the `.pkg` file and follow the installer steps. An administrator password is required.
-3. **Security Notice (Unidentified Developer):** The installer is not signed with an Apple Developer certificate, so macOS may block it the first time you open it. If so, go to **System Settings > Privacy & Security**, click **Open Anyway** next to the installer's name, and confirm.
-4. Open `TenantManager` from the `Applications` folder. The installer clears the quarantine flag from the installed app, so no Terminal commands are needed.
+<img src="docs/images/charge-explanation.png" alt="Breakdown of a monthly charge: base rent plus a percentage of the electricity, internet and water bills" width="720">
 
-### Linux
-1. Download `TenantManager-Linux-x64.tar.gz`.
-2. Extract the contents: `tar -xzf TenantManager-Linux-x64.tar.gz`
-3. Give execution permissions: `chmod +x TenantManager.App`
-4. Run the application: `./TenantManager.App`
+### And also
 
-## How to Build
+- **Properties, rooms and garage spots**, with occupancy at a glance.
+- **Contracts and extensions**, with the PDF stored next to the data.
+- **Expenses and invoices** by category, each marked as charged to tenants or paid by you.
+- **Fixed or variable expenses** per contract, with a different percentage for specific categories.
+- **Income, expenses and net result** over the last months, the current year or since the beginning.
+- **English and Spanish**, with light and dark themes.
 
-Run the following commands to restore and build the application:
+<details>
+<summary>See the dark theme</summary>
+
+![Dashboard in the dark theme](docs/images/dashboard-dark.png)
+
+</details>
+
+### Optional: ask a local AI
+
+Connect a model running on your own computer, for example with [LM Studio](https://lmstudio.ai), and ask questions such as "Which rooms are available?" or "Who has pending payments?". It can also prepare financial reports that you can save as PDF or Markdown. The model only interprets your question: the figures come from the app's own data and calculations.
+
+The assistant is off by default. When you turn it on, your questions and the context of the conversation go to the server address you set, which is your own computer unless you change it.
+
+### Optional: connect an AI client through MCP
+
+Tenant Manager includes a local [MCP](https://modelcontextprotocol.io) server, so clients such as ChatGPT, Claude or Codex can answer questions with your data and prepare entries for you:
+
+- **Ask** about properties, tenants, expenses, or why a charge has that amount.
+- **Register expenses**, one by one or from a bank statement in Excel or CSV. Refunds are left out and possible duplicates are flagged.
+- **Register rent payments**, complete or partial, with the pending amount worked out by the app.
+
+Registering is off by default, with one permission for expenses and another for payments. Even then, nothing is saved until you accept it in a window of the app.
+
+The server only accepts connections from your own computer, needs a token, and works only while the app is open. You can turn it off in **Settings**. If your client uses a cloud model, the names and amounts it reads leave your computer.
+
+See [how to connect a client](docs/mcp-server.md).
+
+## Install
+
+Get the file for your system from the [latest release](https://github.com/joseantoniobouortells/TenantManager/releases/latest). You don't need to install .NET.
+
+| System | File |
+|---|---|
+| Windows (64-bit) | `TenantManager-Windows-x64.msi` |
+| macOS, Apple Silicon | `TenantManager-macOS-ARM64.pkg` |
+| macOS, Intel | `TenantManager-macOS-Intel.pkg` |
+| Linux (64-bit) | `TenantManager-Linux-x64.tar.gz` |
+
+**Windows:** open the `.msi` and follow the steps. The installer is not signed, so Windows may show a warning.
+
+**macOS:** open the `.pkg` and follow the steps. The installer is not signed with an Apple certificate, so macOS may block it the first time. If so, go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+**Linux:**
+
 ```bash
-dotnet restore src/TenantManager.App/TenantManager.App.csproj
-dotnet build src/TenantManager.App/TenantManager.App.csproj
+mkdir TenantManager
+tar -xzf TenantManager-Linux-x64.tar.gz -C TenantManager
+cd TenantManager
+chmod +x TenantManager.App
+./TenantManager.App
 ```
 
-The application targets `net10.0`. Ensure you have the .NET 10 SDK installed.
+## Your data
 
-## How to Run Tests
+Everything is stored in one SQLite file, including the PDFs you attach:
 
-Run the domain unit test suite:
+| System | Location |
+|---|---|
+| Windows | `%LOCALAPPDATA%\TenantManager\tenantmanager.db` |
+| macOS | `~/Library/Application Support/TenantManager/tenantmanager.db` |
+| Linux | `~/.local/share/TenantManager/tenantmanager.db` |
+
+To make a backup, close the app and copy that file. The app does not make backups for you, and the file is not encrypted, so keep it on a computer and disk you trust.
+
+## What it does not do
+
+Tenant Manager does not collect rent online, connect to your bank, sign contracts, sync between computers or run on phones.
+
+## Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+
 ```bash
-dotnet test
+git clone https://github.com/joseantoniobouortells/TenantManager.git
+cd TenantManager
+dotnet run --project src/TenantManager.App
 ```
 
-## Repository Structure
+Run the tests with `dotnet test`.
 
-```
-TenantManager.sln
-src/
-  TenantManager.App/
-    Domain/        # Domain entities (Property, Room, Tenant, RentalContract, RentalContractExtension, ExpenseInvoice, MonthlyPayment)
-    Data/          # EF Core DbContext, migrations, and local settings persistence
-    Assets/        # UI Assets and i18n localization dictionaries (en.axaml, es.axaml)
-    ViewModels/    # ViewModels (MainViewModel, PropertyListViewModel, RoomListViewModel, TenantListViewModel, etc.)
-    Views/         # Standalone reusable UI views (PropertiesView, RoomsView, DashboardView, etc.)
-tests/
-  TenantManager.Tests/  # Domain behavior and database persistence unit tests
-docs/
-  specs/           # Product specifications and Gherkin scenarios
-```
+The app is written in C# with [Avalonia](https://avaloniaui.net), Entity Framework Core and SQLite. `src/TenantManager.Core` holds the data and business rules, `src/TenantManager.App` the interface, and `docs/specs` the specifications.
 
-## Notes
+## Contributing
 
-- The SQLite database is stored locally at `~/Library/Application Support/TenantManager/tenantmanager.db` (macOS) or the equivalent platform-specific location.
-- PDF contract/invoice documents are stored in the database. For external file paths, existence checks are validated at runtime.
+Bug reports and ideas are welcome in [Issues](https://github.com/joseantoniobouortells/TenantManager/issues/new/choose). Read the [contributing guide](.github/CONTRIBUTING.md) before you send code, and report security problems as described in the [security policy](.github/SECURITY.md).
 
-## Privacy Notice
+Never include real tenant data, databases or contracts in an issue or pull request. All names and amounts in the screenshots above are made up.
 
-This application stores tenant personal data (names, phone numbers, email addresses) and rental contracts locally. If you fork or clone this repository, **do not commit real tenant data, local database files (*.db, *.sqlite), or contract documents**. The `.gitignore` is configured to exclude these files.
+## License
+
+[MIT](LICENSE)
