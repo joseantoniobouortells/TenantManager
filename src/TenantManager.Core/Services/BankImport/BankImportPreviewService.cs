@@ -295,12 +295,13 @@ public static class BankImportPreviewService
             ? headerDetection.HeaderRowPositionInGrid + 1
             : 0;
 
-        for (int i = dataStartPos; i < selectedSheet.Rows.Count; i++)
-        {
-            var gridRow = selectedSheet.Rows[i];
-            if (IsEmptyOrSummaryRow(gridRow, mapping))
-                continue;
+        var dataRows = selectedSheet.Rows.Skip(dataStartPos).Where(r => !IsEmptyOrSummaryRow(r, mapping)).ToList();
+        // The sign of the charges depends on all the rows, so it is decided before classifying any of them.
+        var mixedChargeColumns = ChargeColumnSignRule.FindMixedChargeColumns(
+            mapping, headerDetection.DetectedColumns, dataRows, selectedSheet.IsTruncated);
 
+        foreach (var gridRow in dataRows)
+        {
             var rawOpDate = GetCell(gridRow, mapping.OperationDateColumnIndex);
             var rawValDate = GetCell(gridRow, mapping.ValueDateColumnIndex);
             var rawConcept = GetCell(gridRow, mapping.ConceptColumnIndex);
@@ -367,6 +368,12 @@ public static class BankImportPreviewService
             if (!string.IsNullOrWhiteSpace(amountError))
                 reviewReasons.Add(amountError);
 
+            // The fingerprint keeps the amount as it is read: a refund of the charge column is money that comes in.
+            var amountRead = signedAmount;
+            var signRefusal = ChargeColumnSignRule.Check(gridRow.Cells, amountRead, mapping, mixedChargeColumns);
+            if (signRefusal is { IsIncome: false, IsSignUnknown: false })
+                signedAmount = Math.Abs(amountRead!.Value);
+
             var currency = NormalizeCurrency(rawCurrency, amountCurrencyHint);
             bool isNonEur = !string.Equals(currency, "EUR", StringComparison.OrdinalIgnoreCase);
 
@@ -378,7 +385,7 @@ public static class BankImportPreviewService
             var proposedConcept = BuildProposedConcept(rawConcept, rawMovement, rawNotes);
             var rowTokens = ExtractMeaningfulTokens(proposedConcept + " " + rawNotes);
 
-            var classification = ClassifyMovement(signedAmount, combinedText, isNonEur, primaryDate.HasValue, reviewReasons);
+            var classification = ClassifyMovement(signedAmount, combinedText, isNonEur, primaryDate.HasValue, signRefusal, reviewReasons);
             decimal? absAmount = signedAmount.HasValue ? Math.Abs(signedAmount.Value) : null;
 
             // Evidence-based whole-word category matching (only when unambiguous!)
@@ -450,7 +457,7 @@ public static class BankImportPreviewService
                 gridRow.SourceRowIndex,
                 opDateStr,
                 valDateStr,
-                signedAmount,
+                amountRead,
                 currency,
                 proposedConcept);
 
@@ -488,7 +495,8 @@ public static class BankImportPreviewService
                 PotentialReversalPairs: Array.Empty<BankReversalPairMatch>(),
                 RawAmount: GetRawAmount(gridRow, mapping))
             {
-                RawCells = gridRow.Cells
+                RawCells = gridRow.Cells,
+                ChargeSignRefusal = signRefusal
             });
             parsedPrimaryDates.Add(primaryDate);
         }
@@ -519,8 +527,13 @@ public static class BankImportPreviewService
                 if (!sameAmount || !sameCurrency)
                     continue;
 
-                bool sameSign = Math.Sign(r1.SignedAmount.Value) == Math.Sign(r2.SignedAmount.Value);
-                bool oppositeSign = Math.Sign(r1.SignedAmount.Value) == -Math.Sign(r2.SignedAmount.Value);
+                // Without knowing which sign the charges have, two rows are compared with the signs written in the file.
+                var (amount1, amount2) = (r1.SignedAmount.Value, r2.SignedAmount.Value);
+                if (r1.ChargeSignRefusal is { IsSignUnknown: true } unknown1 && r2.ChargeSignRefusal is { IsSignUnknown: true } unknown2)
+                    (amount1, amount2) = (unknown1.WrittenAmount, unknown2.WrittenAmount);
+
+                bool sameSign = Math.Sign(amount1) == Math.Sign(amount2);
+                bool oppositeSign = Math.Sign(amount1) == -Math.Sign(amount2);
                 bool sameDate = !string.IsNullOrEmpty(r1.OperationDate) && r1.OperationDate == r2.OperationDate;
                 bool conceptOverlap = HasTokenOverlap(rowTokenSets[i], rowTokenSets[j]);
 
@@ -542,11 +555,11 @@ public static class BankImportPreviewService
                         var daysText = daysApart.HasValue ? $"{daysApart.Value} day(s) apart" : "date difference unknown";
                         extraReversals.Add(new BankReversalPairMatch(
                             PairedSourceRowIndex: r2.SourceRowIndex,
-                            PairedSignedAmount: r2.SignedAmount.Value,
+                            PairedSignedAmount: amount2,
                             PairedOperationDate: r2.OperationDate,
                             PairedConcept: r2.ProposedConcept,
                             DaysApart: daysApart,
-                            Reason: $"Opposite-sign movement ({r2.SignedAmount.Value:+0.00;-0.00} {r2.Currency}) in row {r2.SourceRowIndex} with matching merchant/concept ({daysText}); possible refund, reversal, or authorization release — review explicitly."));
+                            Reason: $"Opposite-sign movement ({amount2:+0.00;-0.00} {r2.Currency}) in row {r2.SourceRowIndex} with matching merchant/concept ({daysText}); possible refund, reversal, or authorization release — review explicitly."));
                         addedReversalPair = true;
                     }
                 }
@@ -648,10 +661,7 @@ public static class BankImportPreviewService
             DatePolicyNotice: "Operation date is used by default to propose the operational (Year, Month); value date is preserved as additional metadata. Both can be reviewed and the operational month can be overridden before any future import.",
             EpistemicNotices: epistemicNotices,
             Summary: summary,
-            Rows: filteredRows)
-        {
-            IsSheetTruncated = selectedSheet.IsTruncated
-        };
+            Rows: filteredRows);
     }
 
     private static string? NormalizeRelevanceFilter(string? rawFilter)
@@ -971,10 +981,15 @@ public static class BankImportPreviewService
         string combinedText,
         bool isNonEur,
         bool hasValidDate,
+        ChargeSignRefusal? signRefusal,
         List<string> reviewReasons)
     {
         if (!signedAmount.HasValue || signedAmount.Value == 0m || !hasValidDate)
+        {
+            if (signRefusal != null)
+                reviewReasons.Add(signRefusal.Message);
             return BankMovementClassification.Ambiguous;
+        }
 
         var byKeywords = ClassifyByKeywords(combinedText);
         if (byKeywords == BankMovementClassification.InternalTransfer)
@@ -987,6 +1002,16 @@ public static class BankImportPreviewService
         {
             reviewReasons.Add("Detected refund/reversal keywords; review whether this offsets an existing expense.");
             return BankMovementClassification.RefundOrReversal;
+        }
+
+        if (signRefusal != null)
+        {
+            reviewReasons.Add(signRefusal.Message);
+            if (signRefusal.IsSignUnknown)
+                return BankMovementClassification.Ambiguous;
+            return signRefusal.IsIncome
+                ? BankMovementClassification.IncomeOrCredit
+                : BankMovementClassification.RefundOrReversal;
         }
 
         if (signedAmount.Value > 0m)

@@ -194,8 +194,10 @@ internal sealed class PaymentProposalBuilder
             newNotes,
             notesAfter)
         {
-            // A partial payment that keeps other expenses does not depend on the invoices.
+            // A partial payment that keeps other expenses will not be paid without them.
             IsMissingInvoices = charge.IsMissingInvoices && expense == 0m,
+            // With partial coverage of the previous month, the zero of the charge is not a calculated amount.
+            CalculatedExpenseAmount = keepsExpected && !charge.RequiresExpenseReview ? charge.ExpectedExpenseAmount : null,
             Existing = existing == null ? null : PaymentValues.From(existing),
             ContractTerms = DescribeTerms(contracts, extensions, request.Year, request.Month)
         }, null);

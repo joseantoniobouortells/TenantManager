@@ -122,6 +122,18 @@
                 <TextBlock Text="{DynamicResource PaymentConfirmMissingInvoices}" FontSize="12" TextWrapping="Wrap" />
             </Border>
 
+            <Border IsVisible="{Binding HasExpenseDifference}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{DynamicResource PaymentConfirmExpenseDifference}" FontSize="12" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                        <TextBlock Text="{DynamicResource PaymentConfirmStoredExpense}" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock Grid.Column="1" Text="{Binding ExpectedExpenseText}" FontSize="12" FontWeight="SemiBold" Margin="16 0 0 0" />
+                        <TextBlock Grid.Row="1" Text="{DynamicResource PaymentConfirmCalculatedExpense}" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CalculatedExpenseText}" FontSize="12" FontWeight="SemiBold" Margin="16 0 0 0" HorizontalAlignment="Right" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <TextBlock Text="{DynamicResource ExpenseConfirmSaving}" IsVisible="{Binding IsSaving}" FontWeight="SemiBold" />
             <StackPanel Spacing="4" IsVisible="{Binding HasResult}">
                 <TextBlock Classes="Result" Classes.Registered="{Binding IsRegistered}" views:LocalizedText.Key="{Binding ResultTextKey}" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" />

@@ -122,7 +122,7 @@
                            IsVisible="{Binding ExpenseList.HasSaveError}" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                     <Button Content="{DynamicResource CancelButton}" Command="{Binding ExpenseList.CancelEditCommand}" Classes="Action" />
-                    <Button Content="{DynamicResource DeleteInvoiceButton}" Command="{Binding ExpenseList.DeleteInvoiceCommand}" Classes="Action" Foreground="{DynamicResource DangerBrush}" />
+                    <Button Content="{DynamicResource DeleteInvoiceButton}" Command="{Binding ExpenseList.DeleteInvoiceCommand}" IsVisible="{Binding ExpenseList.IsEditingExistingInvoice}" Classes="Action" Foreground="{DynamicResource DangerBrush}" />
                     <Button Content="{DynamicResource SaveInvoiceButton}" Command="{Binding ExpenseList.SaveInvoiceCommand}" Classes="Primary" />
                 </StackPanel>
             </StackPanel>

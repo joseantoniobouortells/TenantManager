@@ -35,7 +35,7 @@ public sealed class PaymentRegistrationMcpTools
     [Description(
         "Creates a proposal to register a payment received from a tenant for one month. Nothing is saved yet. " +
         "Show the user the complete proposal (property, tenant, month, payment date, notes, expected rent and expenses, credit applied, " +
-        "paid, pending and status before and after, excess, expenseNotice and expiry time) and wait for their answer " +
+        "paid, pending and status before and after, excess, expenseNotice, expenseDifferenceNotice and expiry time) and wait for their answer " +
         "before calling request_payment_registration. " +
         "The expected amounts are calculated by the application and cannot be sent: unknown fields are refused. " + StoredTexts)]
     public string ProposePayment(
@@ -160,6 +160,12 @@ public sealed class PaymentRegistrationMcpTools
             expenseNotice = details.IsMissingInvoices
                 ? "The contract has variable expenses, but no chargeable invoice is registered for this month, so the expenses are 0.00 EUR. " +
                   "The month may become paid without them."
+                : null,
+            calculatedExpenseAmount = details.CalculatedExpenseAmount,
+            expenseDifferenceNotice = details.HasExpenseDifference
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"The partial payment keeps its stored expenses, {details.ExpectedExpenseAmount:0.00} EUR, but the expenses calculated now are {details.CalculatedExpenseAmount:0.00} EUR. ") +
+                  "The stored amount does not change. If it is not correct, the user must review the payment in the application."
                 : null,
             creditAppliedAmount = details.CreditAppliedAmount,
             paidBefore = details.PaidBefore,

@@ -392,6 +392,9 @@
     <system:String x:Key="PaymentConfirmExcess">El importe supera lo pendiente del mes en</system:String>
     <system:String x:Key="PaymentConfirmExcessDetail">El exceso se tendrá en cuenta en el saldo del inquilino. Acepta solo si el importe es correcto.</system:String>
     <system:String x:Key="PaymentConfirmMissingInvoices">El contrato tiene gastos variables, pero este mes no hay ninguna factura repercutible: los gastos son 0 €. El mes puede quedar pagado sin ellos.</system:String>
+    <system:String x:Key="PaymentConfirmExpenseDifference">Los gastos guardados en este pago parcial no coinciden con los calculados ahora. Los guardados no cambian. Si no son correctos, cancela y revisa el pago en Pagos.</system:String>
+    <system:String x:Key="PaymentConfirmStoredExpense">Gastos guardados en el pago</system:String>
+    <system:String x:Key="PaymentConfirmCalculatedExpense">Gastos calculados ahora</system:String>
     <system:String x:Key="PaymentConfirmRegistered">Cobro registrado</system:String>
     <system:String x:Key="PaymentConfirmRejected">Propuesta rechazada: no se ha registrado nada</system:String>
     <system:String x:Key="PaymentConfirmExpired">Propuesta caducada: no se ha registrado nada</system:String>

@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
 using TenantManager.Core.Services.BankImport;
+using static TenantManager.Core.Services.BankImport.ChargeColumnSignRule;
 
 namespace TenantManager.Core.Services.ExpenseRegistration;
 
@@ -26,19 +27,6 @@ internal sealed class ExpenseProposalBuilder
 {
     private const int MaxConceptLength = 200;
 
-    private const string ChargeWords =
-        "(?:cargos?|debes?|debitos?|adeudos?|gastos?|debits?|charges?|withdrawals?|outflows?)";
-    private const string CreditWords =
-        "(?:abonos?|haber(?:es)?|creditos?|credits?|deposits?|inflows?|ingresos?)";
-
-    // Whole words of a header normalized by BankColumnMappingDetector.
-    private static readonly Regex BalanceHeaderRegex = new(
-        @"\b(?:saldos?|balances?|disponibles?)\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex ChargeHeaderRegex = new(
-        $@"\b{ChargeWords}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex CreditHeaderRegex = new(
-        $@"\b{CreditWords}\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-
     // Both words side by side, as in "Cargo/Abono" or "Importe cargo / importe abono". "Abono de gastos" is only a credit.
     private const string BetweenWords = "(?: (?:y|e|o|u|and|or|eur|euros?|importe|amount))* ";
     private static readonly Regex ChargeAndCreditHeaderRegex = new(
@@ -54,12 +42,6 @@ internal sealed class ExpenseProposalBuilder
     // A plus, or a dash that does not separate two words as in "Cargo - Abono".
     private static readonly Regex HeaderSignRegex = new(
         $@"\+|(?<![\w)\]€]\s*){Dash}|{Dash}(?!\s*[\w(\[])",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
-
-    // A debit or credit card is neither a charge nor a credit.
-    private static readonly Regex CardHeaderRegex = new(
-        @"\btarjetas? (?:de )?(?:debito|credito)s?(?: (?:[yo] )?(?:de )?(?:debito|credito)s?)*\b" +
-        @"|\b(?:debit|credit)s?(?: (?:(?:and|or) )?(?:debit|credit)s?)* cards?\b",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Func<AppDbContext> _dbFactory;
@@ -105,9 +87,6 @@ internal sealed class ExpenseProposalBuilder
         if (mappingProblem != null)
             return Invalid(mappingProblem);
 
-        var mixedChargeColumns = FindMixedChargeColumns(
-            preview.AppliedMapping!, preview.DetectedColumns, preview.Rows, preview.IsSheetTruncated);
-
         var fileRows = new Dictionary<string, BankPreviewRow>(StringComparer.Ordinal);
         foreach (var fileRow in preview.Rows)
         {
@@ -137,7 +116,7 @@ internal sealed class ExpenseProposalBuilder
                 continue;
             }
 
-            var refusal = CheckStatementRow(fileRow, preview.AppliedMapping!, mixedChargeColumns);
+            var refusal = CheckStatementRow(fileRow, preview.AppliedMapping!);
             if (refusal != null)
             {
                 issues.Add(new(rowNumber, fingerprint, refusal.Value.Code, refusal.Value.Message));
@@ -336,110 +315,11 @@ internal sealed class ExpenseProposalBuilder
         if (!IsChargeAndCreditColumn(columns, mapping.AmountColumnIndex))
             return null;
 
-        return rows.Any(r => ReadSignedCell(r, mapping.AmountColumnIndex) < 0m)
+        return rows.Any(r => ReadSignedCell(r.RawCells, mapping.AmountColumnIndex) < 0m)
             ? null
             : $"The column with charges and credits (index {mapping.AmountColumnIndex}) has no negative amount in the file, " +
               "so it is not possible to know which amounts are charges.";
     }
-
-    /// <summary>
-    /// Mapped charge columns with positive and negative amounts in the file, with the sign that most of their rows have:
-    /// 1, -1, or 0 if there are as many of each. That sign holds the charges and the other one, the refunds. Columns with
-    /// a single sign are not included: all their amounts are charges. A charge column can also be mapped as the amount.
-    /// If the file has rows that were not read, every mapped charge column is included with null: its sign is unknown.
-    /// </summary>
-    private static Dictionary<int, int?> FindMixedChargeColumns(
-        BankColumnMapping mapping, IReadOnlyList<BankDetectedColumn> columns, IReadOnlyList<BankPreviewRow> rows, bool isTruncated)
-    {
-        var majoritySigns = new Dictionary<int, int?>();
-        foreach (var column in columns.Where(IsChargeColumn))
-        {
-            int index = column.ColumnIndex;
-            if (index != mapping.DebitColumnIndex && index != mapping.AmountColumnIndex)
-                continue;
-
-            if (isTruncated)
-            {
-                majoritySigns[index] = null;
-                continue;
-            }
-
-            int positives = rows.Count(r => ReadSignedCell(r, index) > 0m);
-            int negatives = rows.Count(r => ReadSignedCell(r, index) < 0m);
-            if (positives > 0 && negatives > 0)
-                majoritySigns[index] = Math.Sign(positives - negatives);
-        }
-        return majoritySigns;
-    }
-
-    /// <summary>Refuses the amounts of a charge column with both signs that are not charges, or that could be refunds.</summary>
-    private static (string Code, string Message)? CheckMixedChargeColumn(
-        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int?> mixedChargeColumns)
-    {
-        // The preview takes a charge from the debit cell and, only if it is empty, from the amount cell.
-        var chargeColumn = string.IsNullOrWhiteSpace(row.RawCells.ElementAtOrDefault(mapping.DebitColumnIndex ?? -1))
-            ? mapping.AmountColumnIndex
-            : mapping.DebitColumnIndex;
-        if (row.SignedAmount is null or 0m || !mixedChargeColumns.TryGetValue(chargeColumn ?? -1, out int? majoritySign))
-            return null;
-
-        int sign = Math.Sign(ReadSignedCell(row, chargeColumn) ?? 0m);
-        if (sign == 0)
-            return null;
-
-        bool isMappedAsAmount = chargeColumn != mapping.DebitColumnIndex;
-        // With positive charges in an amount column, its negative amounts are income whatever the majority is.
-        bool isNegativeIncome = isMappedAsAmount && !mapping.DebitIsNegative && sign < 0;
-
-        if (majoritySign is null or 0)
-        {
-            return (isNegativeIncome || (isMappedAsAmount && sign > 0) ? ExpenseReasonCodes.Income : ExpenseReasonCodes.Refund,
-                majoritySign == null
-                    ? $"The file has more than the {BankSpreadsheetReader.MaxRowsPerSheet} rows that can be read, so it is not possible " +
-                      "to know which amounts of the charge column are charges and none can be registered from the file. Use a shorter " +
-                      "statement, or propose_single_expense for the charges that the user confirms."
-                    : "The charge column has as many positive as negative amounts, so it is not possible to know which ones are charges " +
-                      "and none can be registered from the file. Use propose_single_expense for the charges that the user confirms.");
-        }
-
-        if (isNegativeIncome)
-            return null;
-
-        if (sign != majoritySign)
-        {
-            return (ExpenseReasonCodes.Refund,
-                $"Most amounts of the charge column are {(majoritySign > 0 ? "positive" : "negative")}, so this " +
-                $"{(sign > 0 ? "positive" : "negative")} amount is a refund and cannot be registered as an expense.");
-        }
-
-        if (isMappedAsAmount && mapping.DebitIsNegative && sign > 0)
-        {
-            return (ExpenseReasonCodes.Income,
-                "Most amounts of the charge column are positive, but the column mapping says that charges are negative, " +
-                "so no amount of this column can be registered with this mapping.");
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The detector only knows complete headers. "Cargo (EUR)" or "Débito" are unknown to it, but here they hold charges.
-    /// </summary>
-    private static bool IsChargeColumn(BankDetectedColumn column)
-    {
-        if (column.SuggestedRole != BankColumnRole.Unknown)
-            return column.SuggestedRole == BankColumnRole.Debit;
-
-        var header = ReadHeaderWords(column);
-        return ChargeHeaderRegex.IsMatch(header) && !CreditHeaderRegex.IsMatch(header) && !BalanceHeaderRegex.IsMatch(header);
-    }
-
-    /// <summary>Amount with the sign written in the cell, which the preview removes from a debit column. Null if unreadable.</summary>
-    private static decimal? ReadSignedCell(BankPreviewRow row, int? index) =>
-        index.HasValue && BankImportPreviewService.TryParseDecimal(
-            row.RawCells.ElementAtOrDefault(index.Value) ?? string.Empty, out var value, out _)
-            ? value
-            : null;
 
     private static bool IsChargeAndCreditColumn(IReadOnlyList<BankDetectedColumn> columns, int? index)
     {
@@ -463,23 +343,13 @@ internal sealed class ExpenseProposalBuilder
         return HeaderSignRegex.IsMatch(ChargeMinusRegex.Replace(header, "/"));
     }
 
-    /// <summary>
-    /// Normalized header without the names of cards. NormalizeHeader joins the words around other punctuation, symbols,
-    /// line breaks, tabs and hard spaces, so they become spaces first: "Saldo(EUR)" would be a single word.
-    /// </summary>
-    private static string ReadHeaderWords(BankDetectedColumn column) =>
-        CardHeaderRegex.Replace(
-            BankColumnMappingDetector.NormalizeHeader(Regex.Replace(column.RawHeader, @"[\p{P}\p{S}\s]", " ")), "card");
-
-    private static (string Code, string Message)? CheckStatementRow(
-        BankPreviewRow row, BankColumnMapping mapping, IReadOnlyDictionary<int, int?> mixedChargeColumns)
+    private static (string Code, string Message)? CheckStatementRow(BankPreviewRow row, BankColumnMapping mapping)
     {
         // The preview only reads the mapped columns, and not even their text in a row without date. Here all the cells of
         // the file are checked, because the mapping may leave out the one that says what the movement is.
-        var classification =
+        var byKeywords =
             BankImportPreviewService.ClassifyByKeywords($"{row.RawConcept} {row.RawMovement} {row.RawNotes}") ??
-            BankImportPreviewService.ClassifyByKeywords(string.Join(" ", row.RawCells.Where(c => !string.IsNullOrWhiteSpace(c)))) ??
-            row.Classification;
+            BankImportPreviewService.ClassifyByKeywords(string.Join(" ", row.RawCells.Where(c => !string.IsNullOrWhiteSpace(c))));
         var foreignCurrency = row.IsNonEur
             ? row.Currency
             : row.RawCells.Select(BankImportPreviewService.FindForeignCurrency).FirstOrDefault(c => c != null);
@@ -493,12 +363,12 @@ internal sealed class ExpenseProposalBuilder
             : foreignCurrency == null &&
               (StatementAmountReader.HasUnknownText(row.RawAmount) || StatementAmountReader.HasUnknownText(amountCell));
 
-        if (classification == BankMovementClassification.InternalTransfer)
+        if (byKeywords == BankMovementClassification.InternalTransfer)
             return (ExpenseReasonCodes.InternalTransfer, "Internal transfers cannot be registered as expenses.");
-        if (classification == BankMovementClassification.RefundOrReversal)
+        if (byKeywords == BankMovementClassification.RefundOrReversal)
             return (ExpenseReasonCodes.Refund, "Refunds and reversals cannot be registered as expenses.");
-        if (CheckMixedChargeColumn(row, mapping, mixedChargeColumns) is { } mixedRefusal)
-            return mixedRefusal;
+        if (row.ChargeSignRefusal is { } signRefusal)
+            return (signRefusal.IsIncome ? ExpenseReasonCodes.Income : ExpenseReasonCodes.Refund, signRefusal.Message);
         if (row.SignedAmount > 0m)
             return (ExpenseReasonCodes.Income, "Income cannot be registered as an expense.");
 
@@ -508,7 +378,7 @@ internal sealed class ExpenseProposalBuilder
             return (ExpenseReasonCodes.OtherCurrency, $"The row of the file has the currency {foreignCurrency}; only EUR can be registered.");
         if (row.SignedAmount is null or 0m)
             return (ExpenseReasonCodes.InvalidAmount, "The file has no valid amount other than zero for this row.");
-        if (classification is not (BankMovementClassification.CandidateExpense or BankMovementClassification.Ambiguous))
+        if (row.Classification is not (BankMovementClassification.CandidateExpense or BankMovementClassification.Ambiguous))
             return (ExpenseReasonCodes.Income, "Only charges can be registered as expenses.");
 
         return StatementAmountReader.Check(row);

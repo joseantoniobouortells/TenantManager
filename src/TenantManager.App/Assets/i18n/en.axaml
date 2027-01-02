@@ -392,6 +392,9 @@
     <system:String x:Key="PaymentConfirmExcess">The amount exceeds what is pending for the month by</system:String>
     <system:String x:Key="PaymentConfirmExcessDetail">The excess will count towards the tenant's balance. Accept only if the amount is correct.</system:String>
     <system:String x:Key="PaymentConfirmMissingInvoices">The contract has variable expenses, but this month has no chargeable invoice: the expenses are €0. The month may become paid without them.</system:String>
+    <system:String x:Key="PaymentConfirmExpenseDifference">The expenses stored in this partial payment do not match the ones calculated now. The stored ones do not change. If they are not correct, cancel and review the payment in Payments.</system:String>
+    <system:String x:Key="PaymentConfirmStoredExpense">Expenses stored in the payment</system:String>
+    <system:String x:Key="PaymentConfirmCalculatedExpense">Expenses calculated now</system:String>
     <system:String x:Key="PaymentConfirmRegistered">Payment registered</system:String>
     <system:String x:Key="PaymentConfirmRejected">Proposal rejected: nothing was registered</system:String>
     <system:String x:Key="PaymentConfirmExpired">Proposal expired: nothing was registered</system:String>

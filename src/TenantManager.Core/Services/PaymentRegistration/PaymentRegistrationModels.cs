@@ -123,6 +123,15 @@ public sealed record PaymentProposalDetails(
     /// </summary>
     public bool IsMissingInvoices { get; init; }
 
+    /// <summary>
+    /// Expenses calculated now for a partial payment, which keeps its stored ones. Null for any other payment, or if they
+    /// cannot be calculated because the contract covers only part of the previous month.
+    /// </summary>
+    public decimal? CalculatedExpenseAmount { get; init; }
+
+    /// <summary>The expenses calculated now are not the ones that the payment keeps.</summary>
+    public bool HasExpenseDifference => CalculatedExpenseAmount is { } calculated && calculated != ExpectedExpenseAmount;
+
     // Exact content of the stored payment, and terms of the contracts that cover the month.
     internal PaymentValues? Existing { get; init; }
     internal string ContractTerms { get; init; } = string.Empty;

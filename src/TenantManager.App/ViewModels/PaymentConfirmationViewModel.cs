@@ -53,6 +53,7 @@ public sealed class PaymentConfirmationViewModel : ViewModelBase
         AmountText = PlainText.Euros(details.Amount);
         ExpectedRentText = PlainText.Euros(details.ExpectedRentAmount);
         ExpectedExpenseText = PlainText.Euros(details.ExpectedExpenseAmount);
+        CalculatedExpenseText = details.CalculatedExpenseAmount is { } calculated ? PlainText.Euros(calculated) : string.Empty;
         ExpectedText = PlainText.Euros(details.ExpectedAmount);
         CreditAppliedText = PlainText.Euros(details.CreditAppliedAmount);
         PaidBeforeText = PlainText.Euros(details.PaidBefore);
@@ -101,6 +102,12 @@ public sealed class PaymentConfirmationViewModel : ViewModelBase
     public string ExcessText { get; }
 
     public bool IsMissingInvoices => _proposal.Details.IsMissingInvoices;
+
+    /// <summary>The payment keeps its stored expenses, but the ones calculated now are different.</summary>
+    public bool HasExpenseDifference => _proposal.Details.HasExpenseDifference;
+
+    /// <summary>Expenses calculated now, or empty if the payment does not keep stored ones.</summary>
+    public string CalculatedExpenseText { get; }
 
     public RelayCommand AcceptCommand { get; }
 

@@ -190,6 +190,9 @@ public sealed record BankPreviewRow(
 {
     /// <summary>All the cells of the row as written in the file, mapped or not. Not part of the preview output.</summary>
     internal IReadOnlyList<string> RawCells { get; init; } = Array.Empty<string>();
+
+    /// <summary>Result of <see cref="ChargeColumnSignRule"/>, also if keywords decide the classification. Not part of the preview output.</summary>
+    internal ChargeSignRefusal? ChargeSignRefusal { get; init; }
 }
 
 public sealed record BankImportPreviewSummary(
@@ -235,9 +238,6 @@ public sealed record BankImportPreviewResult(
     BankImportPreviewSummary? Summary,
     IReadOnlyList<BankPreviewRow> Rows)
 {
-    /// <summary>The selected sheet has more rows than the ones read. Not part of the preview output.</summary>
-    internal bool IsSheetTruncated { get; init; }
-
     public static BankImportPreviewResult Failure(string errorCode, string errorMessage, int propertyId = 0, string sourceFileName = "") =>
         new(
             Ok: false,

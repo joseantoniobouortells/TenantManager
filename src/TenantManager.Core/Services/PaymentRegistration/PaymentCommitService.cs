@@ -133,7 +133,8 @@ internal sealed class PaymentCommitService
             current.ContractTerms != shown.ContractTerms ? PaymentReasonCodes.ContractChanged :
             current.ExpectedRentAmount != shown.ExpectedRentAmount || current.ExpectedExpenseAmount != shown.ExpectedExpenseAmount
                 ? PaymentReasonCodes.ExpectedAmountChanged :
-            current.IsMissingInvoices != shown.IsMissingInvoices ? PaymentReasonCodes.InvoicesChanged :
+            current.IsMissingInvoices != shown.IsMissingInvoices || current.CalculatedExpenseAmount != shown.CalculatedExpenseAmount
+                ? PaymentReasonCodes.InvoicesChanged :
             PaymentReasonCodes.CreditChanged;
         return Conflict(code, "The data changed after the proposal, so nothing was registered. Create a new proposal.");
     }

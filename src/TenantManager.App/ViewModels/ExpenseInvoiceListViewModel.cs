@@ -122,6 +122,16 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         }
     }
 
+    /// <summary>True when the form edits a stored expense, and false when it adds one or is closed.</summary>
+    public bool IsEditingExistingInvoice => _editingInvoice != null;
+
+    private void SetEditingInvoice(ExpenseInvoice? invoice)
+    {
+        _editingInvoice = invoice;
+        // The form can change from a stored expense to a new one without closing, so IsEditing does not notify it.
+        OnPropertyChanged(nameof(IsEditingExistingInvoice));
+    }
+
     /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
     public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
 
@@ -489,7 +499,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void StartNewInvoice()
     {
-        _editingInvoice = null;
+        SetEditingInvoice(null);
         SetFormProperty(_currentPropertyId);
         EditConcept = string.Empty;
         EditCategory = AvailableCategories.FirstOrDefault();
@@ -510,8 +520,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     {
         if (SelectedInvoice == null) return;
 
-        _editingInvoice = SelectedInvoice;
-        SetFormProperty(_editingInvoice.PropertyId);
+        SetEditingInvoice(SelectedInvoice);
+        SetFormProperty(_editingInvoice!.PropertyId);
         EditConcept = _editingInvoice.Concept;
         EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == _editingInvoice.CategoryId);
         IsManagingCategory = false;
@@ -692,7 +702,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void CancelEdit()
     {
-        _editingInvoice = null;
+        SetEditingInvoice(null);
         EditConcept = string.Empty;
         EditCategory = null;
         IsManagingCategory = false;
@@ -751,7 +761,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
         CancelDeleteInvoice();
         LoadInvoices(_currentPropertyId);
-        CancelEdit();
+        // Deleting another expense keeps the open form and what was written in it.
+        if (_editingInvoice?.Id == id) CancelEdit();
     }
 
     /// <summary>Closes the confirmation without deleting.</summary>
