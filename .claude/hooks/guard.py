@@ -24,6 +24,14 @@ COMMANDS = {
     "implementador": [GIT_READ, FILTERS, DOTNET, DOTNET_EF],
 }
 
+# Commit messages never credit or name AI tools. The AI assistant of the application can be mentioned.
+# Paths such as .claude/ are ignored because the check also covers git add in the same command.
+AI_MENTION = re.compile(
+    r"co-?authored-by|generated (with|by)|(?<![./\w-])(claude|anthropic|chatgpt|openai|codex|copilot|gemini)\b"
+    r"|\bAI[ -](agents?|tools?|generated)\b|\bagents? team\b|noreply@anthropic|🤖",
+    re.IGNORECASE,
+)
+
 VAULT_WRITABLE = (
     "fuentes/proyectos/tenantmanager/resultados",
     "fuentes/proyectos/tenantmanager/peticiones",
@@ -73,6 +81,12 @@ def check_edit(role, raw_path, cwd, root):
     block(f"the {role} is read-only.")
 
 
+def check_commit_message(command):
+    found = AI_MENTION.search(command)
+    if found:
+        block(f'commit messages cannot mention AI tools or credit them: remove "{found.group()}".')
+
+
 def check_git_write(command, root):
     """Local commits by the orquestador: explicit paths, -m messages and feature branches only."""
     if re.search(r"[`$]", command):
@@ -95,6 +109,7 @@ def check_git_write(command, root):
     options = words[2:]
     if not options or len(options) % 2 or any(w != "-m" for w in options[::2]):
         block('use only: git commit -m "subject" -m "body".')
+    check_commit_message(" ".join(options))
     branch = subprocess.run(
         ["git", "-C", root, "branch", "--show-current"], capture_output=True, text=True, timeout=10
     ).stdout.strip()
@@ -112,7 +127,9 @@ def decide(decision, reason):
 
 def ask_before_commit(tool_input):
     """Sessions outside the team keep asking the user before each commit."""
-    if re.search(r"\bgit\b[^|;&]*\bcommit\b", tool_input.get("command", "")):
+    command = tool_input.get("command", "")
+    if re.search(r"\bgit\b[^|;&]*\bcommit\b", command):
+        check_commit_message(command)
         decide("ask", "Commits in this repository need your approval.")
 
 

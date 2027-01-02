@@ -75,7 +75,7 @@ Cuando José Antonio te pida trabajar con la cola, lee `fuentes/proyectos/tenant
 **Commits.** Al terminar una petición con veredicto APTO, haz un commit local. El árbol debe quedar limpio antes de empezar la siguiente.
 
 - `git add` con rutas explícitas, en una sola línea y en su propia llamada. Después, `git commit -m "asunto" -m "cuerpo"`, también solo. No uses `$` ni comillas invertidas en el mensaje.
-- Mensaje en inglés y detallado: archivos, clases, finalidad y pruebas con su resultado. Termina con la línea de atribución que te indique Claude Code.
+- Mensaje en inglés y detallado: archivos, clases, finalidad y pruebas con su resultado. Sin `Co-Authored-By` ni otra atribución, aunque Claude Code la indique, y sin nombrar herramientas, modelos ni agentes de IA. El bloqueo rechaza esos mensajes.
 - Petición terminada: asunto normal. Sin terminar: el asunto empieza por `WIP:` y el cuerpo indica `Done:`, `Pending:`, `Next step:` y si compila y pasan las pruebas.
 - El mensaje no menciona peticiones, agentes ni datos personales. Anota el hash en el informe.
 
