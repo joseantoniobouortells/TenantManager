@@ -397,8 +397,12 @@ public class FailedSaveAndDeleteTests : IDisposable
         var vm = s.As<ContractListViewModel>();
         var before = s.Rows();
         s.StartEdit();
+        var previous = vm.SelectedItem!.Contract.Id;
 
-        vm.SelectedItem = vm.Contracts.Single(c => c.Contract.Id != vm.SelectedItem!.Contract.Id);
+        // P-062: con la prórroga abierta no se puede cambiar de contrato.
+        s.CancelForm();
+        vm.SelectedItem = vm.Contracts.Single(c => c.Contract.Id != previous);
+        Assert.NotEqual(previous, vm.SelectedItem!.Contract.Id);
         vm.DeleteExtensionCommand.Execute(null);
         s.Confirm();
 

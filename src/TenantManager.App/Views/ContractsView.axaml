@@ -195,7 +195,8 @@
                          <TextBlock Grid.Column="6" Text="" Width="40" />
                     </Grid>
 
-                    <ListBox Classes="Table" ItemsSource="{Binding ContractList.Contracts}" SelectedItem="{Binding ContractList.SelectedItem}">
+                    <ListBox Classes="Table" ItemsSource="{Binding ContractList.Contracts}" SelectedItem="{Binding ContractList.SelectedItem}"
+                             SelectionChanged="ContractsList_SelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="1.5*,1*,1*,1*,1*,Auto,Auto">
@@ -295,7 +296,13 @@
                                Margin="0 0 0 16"
                                IsVisible="{Binding ContractList.HasExtensionDeleteError}" />
 
-                    <Border DockPanel.Dock="Top" IsVisible="{Binding ContractList.IsEditingExtension}" Padding="16" Background="{DynamicResource PeriodEditBackgroundBrush}" CornerRadius="8" Margin="0 0 0 16">
+                    <!-- Scrolls when the window is not tall enough, so that its buttons can always be reached. -->
+                    <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <Border IsVisible="{Binding ContractList.IsEditingExtension}" Padding="16" Background="{DynamicResource PeriodEditBackgroundBrush}" CornerRadius="8" Margin="0 0 0 16">
+                        <Border.Resources>
+                            <!-- The theme gives DatePicker a minimum of 296 px, wider than this form. -->
+                            <x:Double x:Key="DatePickerThemeMinWidth">0</x:Double>
+                        </Border.Resources>
                         <StackPanel Spacing="12">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource FilePathLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
@@ -306,29 +313,35 @@
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource StartDateLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                <DatePicker SelectedDate="{Binding ContractList.ExtensionEditStartDate}" />
+                                <DatePicker SelectedDate="{Binding ContractList.ExtensionEditStartDate}" HorizontalAlignment="Stretch" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource EndDateOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                <DatePicker SelectedDate="{Binding ContractList.ExtensionEditEndDate}" />
+                                <DatePicker SelectedDate="{Binding ContractList.ExtensionEditEndDate}" HorizontalAlignment="Stretch" />
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource RentLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                    <NumericUpDown Value="{Binding ContractList.ExtensionEditMonthlyRent}" Minimum="0" FormatString="0.00" Width="100" />
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource ExpensesLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                    <ComboBox ItemsSource="{Binding ContractList.AvailableExpenseTypes}" SelectedItem="{Binding ContractList.ExtensionEditExpensePaymentType}" Width="110" />
-                                </StackPanel>
-                                <StackPanel IsVisible="{Binding ContractList.ExtensionEditExpensePaymentType, Converter={StaticResource EqualityConverter}, ConverterParameter=Fixed}">
-                                    <TextBlock Text="{DynamicResource FixedLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                    <NumericUpDown Value="{Binding ContractList.ExtensionEditFixedExpenseAmount}" Minimum="0" FormatString="0.00" Width="90" />
-                                </StackPanel>
-                                <StackPanel IsVisible="{Binding ContractList.ExtensionEditExpensePaymentType, Converter={StaticResource EqualityConverter}, ConverterParameter=Variable}">
-                                    <TextBlock Text="Variable %" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                                    <NumericUpDown Value="{Binding ContractList.ExtensionEditVariableExpensePercentage}" Minimum="0" Maximum="100" FormatString="0.00" Width="90" />
-                                </StackPanel>
+                            <!-- One field per row: the spin buttons need about 70 px of the 278 px available. -->
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource RentLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
+                                <NumericUpDown Value="{Binding ContractList.ExtensionEditMonthlyRent}" Minimum="0" FormatString="N2" HorizontalAlignment="Stretch" />
+                                <TextBlock Text="{DynamicResource ExtensionWithoutRentNotice}"
+                                           Foreground="{DynamicResource DangerBrush}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Margin="0 4 0 0"
+                                           IsVisible="{Binding ContractList.IsExtensionRentZero}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource ExpensesLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
+                                <ComboBox ItemsSource="{Binding ContractList.AvailableExpenseTypes}" SelectedItem="{Binding ContractList.ExtensionEditExpensePaymentType}" HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                            <StackPanel IsVisible="{Binding ContractList.ExtensionEditExpensePaymentType, Converter={StaticResource EqualityConverter}, ConverterParameter=Fixed}">
+                                <TextBlock Text="{DynamicResource FixedLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
+                                <NumericUpDown Value="{Binding ContractList.ExtensionEditFixedExpenseAmount}" Minimum="0" FormatString="N2" HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                            <StackPanel IsVisible="{Binding ContractList.ExtensionEditExpensePaymentType, Converter={StaticResource EqualityConverter}, ConverterParameter=Variable}">
+                                <TextBlock Text="Variable %" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
+                                <NumericUpDown Value="{Binding ContractList.ExtensionEditVariableExpensePercentage}" Minimum="0" Maximum="100" FormatString="0.00" HorizontalAlignment="Stretch" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
@@ -352,6 +365,7 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+                    </ScrollViewer>
 
                     <ListBox Classes="Table" ItemsSource="{Binding ContractList.Extensions}" SelectedItem="{Binding ContractList.SelectedExtension}">
                         <ListBox.ItemTemplate>
@@ -391,6 +405,12 @@
                 <StackPanel Spacing="16" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource ConfirmDeleteTitle}" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center" />
                     <TextBlock Text="{DynamicResource CannotUndoMsg}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteContractExtensionsNotice}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding ContractList.ContractToDeleteHasExtensions}" />
                     <TextBlock Text="{DynamicResource DeleteFailedNotice}"
                                Foreground="{DynamicResource DangerBrush}"
                                FontSize="12"

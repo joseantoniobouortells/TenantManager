@@ -211,6 +211,8 @@
     <system:String x:Key="RentLabel">Rent</system:String>
     <system:String x:Key="ExpensesLabel">Expenses</system:String>
     <system:String x:Key="FixedLabel">Fixed</system:String>
+    <system:String x:Key="ExtensionWithoutRentNotice">The rent is 0: the months of this extension will have no rent.</system:String>
+    <system:String x:Key="DeleteContractExtensionsNotice">Its extensions will also be deleted.</system:String>
 
     <!-- Payments View -->
     <system:String x:Key="PaymentsTitle">Payments</system:String>
@@ -218,7 +220,7 @@
     <system:String x:Key="EditPaymentTitle">Edit Payment</system:String>
     <system:String x:Key="SavePaymentButton">Save Payment</system:String>
     <system:String x:Key="FormFromAnotherPropertyNotice">This form was opened in another property. Go back to it to save.</system:String>
-    <system:String x:Key="OpenExtensionNotice">An extension is open. Save or cancel it before saving or canceling the contract.</system:String>
+    <system:String x:Key="OpenExtensionNotice">An extension is open. Save or cancel it before saving or canceling the contract, creating a new one or opening another.</system:String>
     <system:String x:Key="EditedPaymentChangedNotice">This payment changed after you opened it, for example when a collected payment was registered, so it cannot be saved. Cancel and open it again to see the new data.</system:String>
     <system:String x:Key="PaymentSaveFailedNotice">The payment could not be saved. Try again.</system:String>
     <system:String x:Key="SaveFailedNotice">The changes could not be saved. Try again.</system:String>

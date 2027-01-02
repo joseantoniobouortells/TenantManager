@@ -47,6 +47,30 @@ public static class SafeSaveExtensions
         }
     }
 
+    /// <summary>
+    /// Deletes a contract together with its extensions, which the database does not delete by itself. Returns true if
+    /// the contract does not exist any more, and false if something could not be deleted: then nothing is.
+    /// </summary>
+    public static bool TryDeleteContract(this AppDbContext db, int contractId)
+    {
+        try
+        {
+            var contract = db.RentalContracts.FirstOrDefault(c => c.Id == contractId);
+            if (contract == null) return true;
+
+            db.RentalContractExtensions.RemoveRange(
+                db.RentalContractExtensions.Where(e => e.RentalContractId == contractId).ToList());
+            db.RentalContracts.Remove(contract);
+            db.SaveChanges();
+            return true;
+        }
+        catch (Exception ex) when (ex is DbUpdateException or SqliteException)
+        {
+            db.DiscardPendingChanges();
+            return false;
+        }
+    }
+
     /// <summary>Unlike ChangeTracker.Clear(), keeps tracking the records of the lists and of the open form.</summary>
     private static void DiscardPendingChanges(this AppDbContext db)
     {

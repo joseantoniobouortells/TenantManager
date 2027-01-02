@@ -158,6 +158,13 @@ public class ContractListViewModel : ViewModelBase
         get => _selectedItem;
         set
         {
+            // Null is not a choice: rebuilding the list sets it.
+            if (IsEditingExtension && value != null && !ReferenceEquals(value, _selectedItem))
+            {
+                SelectContractOfOpenExtension(value.Contract.Id);
+                return;
+            }
+
             if (SetProperty(ref _selectedItem, value))
             {
                 OnPropertyChanged(nameof(HasSelectedContract));
@@ -174,6 +181,26 @@ public class ContractListViewModel : ViewModelBase
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// With an open extension form, the selection stays on its contract, or is empty if the list does not show it.
+    /// Choosing another contract only shows the notice. Both forms keep what was written.
+    /// </summary>
+    private void SelectContractOfOpenExtension(int chosenContractId)
+    {
+        if (chosenContractId != _extensionContractId) IsBlockedByOpenExtension();
+
+        var item = Contracts.FirstOrDefault(c => c.Contract.Id == _extensionContractId);
+        var changed = !ReferenceEquals(item, _selectedItem);
+        _selectedItem = item;
+        // Notified even if it did not change, because the list shows the contract that was chosen.
+        OnPropertyChanged(nameof(SelectedItem));
+        if (!changed) return;
+
+        OnPropertyChanged(nameof(HasSelectedContract));
+        OnPropertyChanged(nameof(IsExtensionPanelVisible));
+        LoadExtensions();
     }
 
     public bool HasSelectedContract => SelectedItem != null;
@@ -346,7 +373,9 @@ public class ContractListViewModel : ViewModelBase
     }
 
     private bool _hasOpenExtensionNotice;
-    /// <summary>True when the contract was not saved or closed because its extension form is open.</summary>
+    /// <summary>
+    /// True when the contract was not saved or closed, or another one was not opened, because an extension form is open.
+    /// </summary>
     public bool HasOpenExtensionNotice
     {
         get => _hasOpenExtensionNotice;
@@ -371,8 +400,15 @@ public class ContractListViewModel : ViewModelBase
     public decimal ExtensionEditMonthlyRent
     {
         get => _extensionEditMonthlyRent;
-        set => SetProperty(ref _extensionEditMonthlyRent, value);
+        set
+        {
+            if (SetProperty(ref _extensionEditMonthlyRent, value))
+                OnPropertyChanged(nameof(IsExtensionRentZero));
+        }
     }
+
+    /// <summary>True while the extension form has no rent, which is allowed but leaves its months without it.</summary>
+    public bool IsExtensionRentZero => ExtensionEditMonthlyRent == 0;
 
     private ExpensePaymentType _extensionEditExpensePaymentType;
     public ExpensePaymentType ExtensionEditExpensePaymentType
@@ -694,9 +730,10 @@ public class ContractListViewModel : ViewModelBase
 
     private void StartNewContract()
     {
+        if (IsBlockedByOpenExtension()) return;
+
         SelectedItem = null;
         CancelDeleteExtension();
-        CancelExtension();
         _editingContract = null;
         SetFormProperty(_currentPropertyId);
         IsGarageContract = false;
@@ -880,7 +917,10 @@ public class ContractListViewModel : ViewModelBase
         CloseForm();
     }
 
-    /// <summary>Closing the contract would discard what was written in its extension form, so it asks to finish it first.</summary>
+    /// <summary>
+    /// Closing the contract or opening another one would discard what was written in the extension form, so it asks to
+    /// finish it first.
+    /// </summary>
     private bool IsBlockedByOpenExtension()
     {
         HasOpenExtensionNotice = IsEditingExtension;
@@ -963,6 +1003,14 @@ public class ContractListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteContract, value);
     }
 
+    private bool _contractToDeleteHasExtensions;
+    /// <summary>True when the contract of the confirmation has extensions, which are deleted with it.</summary>
+    public bool ContractToDeleteHasExtensions
+    {
+        get => _contractToDeleteHasExtensions;
+        private set => SetProperty(ref _contractToDeleteHasExtensions, value);
+    }
+
     private void DeleteContract(object? param)
     {
         // The button of the form has no parameter: it deletes the open contract, if its property is the loaded one.
@@ -972,6 +1020,7 @@ public class ContractListViewModel : ViewModelBase
         if (contract == null) return;
 
         _contractToDeleteId = contract.Id;
+        ContractToDeleteHasExtensions = _db.RentalContractExtensions.Any(e => e.RentalContractId == contract.Id);
         HasDeleteError = false;
         IsConfirmingDeleteContract = true;
     }
@@ -980,7 +1029,7 @@ public class ContractListViewModel : ViewModelBase
     {
         if (_contractToDeleteId is not int id) return;
 
-        HasDeleteError = !_db.TryDelete<RentalContract>(c => c.Id == id);
+        HasDeleteError = !_db.TryDeleteContract(id);
         if (HasDeleteError) return;
 
         // Its extension form is closed too, because an extension cannot be saved without its contract.
@@ -994,6 +1043,7 @@ public class ContractListViewModel : ViewModelBase
     private void CancelDeleteContract()
     {
         _contractToDeleteId = null;
+        ContractToDeleteHasExtensions = false;
         HasDeleteError = false;
         IsConfirmingDeleteContract = false;
     }
@@ -1056,13 +1106,16 @@ public class ContractListViewModel : ViewModelBase
 
         _editingExtension = null;
         _extensionContractId = SelectedItem.Contract.Id;
+        // Read from the database: what is written in the contract form is not saved yet.
+        var defaults = ContractExtensionDefaults.From(
+            _db.RentalContracts.AsNoTracking().FirstOrDefault(c => c.Id == _extensionContractId) ?? SelectedItem.Contract,
+            _db.RentalContractExtensions.AsNoTracking().Where(e => e.RentalContractId == _extensionContractId).ToList());
         ExtensionEditStartDate = DateTimeOffset.Now;
         ExtensionEditEndDate = null;
-        ExtensionEditMonthlyRent = 0;
-        ExtensionEditExpensePaymentType = ExpensePaymentType.Variable;
-        ExtensionEditFixedExpenseAmount = 0;
-        var roomCount = AvailableRooms.Count(r => r.IsActive);
-        ExtensionEditVariableExpensePercentage = roomCount > 0 ? 100m / roomCount : 0m;
+        ExtensionEditMonthlyRent = defaults.MonthlyRent;
+        ExtensionEditExpensePaymentType = defaults.ExpensePaymentType;
+        ExtensionEditFixedExpenseAmount = defaults.FixedExpenseAmount;
+        ExtensionEditVariableExpensePercentage = defaults.VariableExpensePercentage;
         ExtensionEditFilePath = string.Empty;
         ExtensionEditFileContent = null;
         ExtensionEditNotes = null;
