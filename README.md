@@ -129,6 +129,10 @@ Run the tests with `dotnet test`.
 
 The app is written in C# with [Avalonia](https://avaloniaui.net), Entity Framework Core and SQLite. `src/TenantManager.Core` holds the data and business rules, `src/TenantManager.App` the interface, and `docs/specs` the specifications.
 
+## Roadmap
+
+See what is planned for the next versions in the [roadmap](https://github.com/joseantoniobouortells/TenantManager/issues/18).
+
 ## Contributing
 
 Bug reports and ideas are welcome in [Issues](https://github.com/joseantoniobouortells/TenantManager/issues/new/choose). Read the [contributing guide](.github/CONTRIBUTING.md) before you send code, and report security problems as described in the [security policy](.github/SECURITY.md).
