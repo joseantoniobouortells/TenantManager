@@ -183,7 +183,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                     options.ServerInfo = new()
                     {
                         Name = "TenantManager.Mcp",
-                        Version = "1.2.0"
+                        Version = "1.3.0"
                     };
                 })
                 .WithHttpTransport(options =>
