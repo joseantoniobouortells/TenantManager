@@ -14,6 +14,10 @@ public sealed record ExpectedExpenseLine(
     decimal RawShare,
     decimal RoundedShare);
 
+/// <param name="IsMissingInvoices">
+/// The month has no chargeable invoice, and one would normally add expenses: the contract has a variable percentage and
+/// covers at least part of the previous month. False for garage spots and for the first month.
+/// </param>
 public sealed record ExpectedChargeResult(
     decimal ExpectedRentAmount,
     decimal ExpectedExpenseAmount,
@@ -24,7 +28,8 @@ public sealed record ExpectedChargeResult(
     int PreviousMonthTotalDays,
     string? ExpenseReviewNotice,
     bool HasPeriodChargeableInvoices,
-    IReadOnlyList<ExpectedExpenseLine>? ExpenseLines = null);
+    IReadOnlyList<ExpectedExpenseLine>? ExpenseLines = null,
+    bool IsMissingInvoices = false);
 
 /// <summary>
 /// Centralized, pure, UI-independent calculator for expected monthly rent and expenses.
@@ -147,6 +152,9 @@ public static class ExpectedChargeCalculator
                 ExpenseLines: Array.Empty<ExpectedExpenseLine>());
         }
 
+        bool isMissingInvoices = !hasPeriodInvoices &&
+            (variablePct > 0m || contract.ExpenseOverrides?.Any(o => o.Percentage > 0m) == true);
+
         var lines = new List<ExpectedExpenseLine>(periodInvoices.Count);
         decimal variableExpense = 0m;
         foreach (var invoice in periodInvoices)
@@ -182,7 +190,8 @@ public static class ExpectedChargeCalculator
                 PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
                 ExpenseReviewNotice: notice,
                 HasPeriodChargeableInvoices: hasPeriodInvoices,
-                ExpenseLines: lines);
+                ExpenseLines: lines,
+                IsMissingInvoices: isMissingInvoices);
         }
 
         return new ExpectedChargeResult(
@@ -195,7 +204,8 @@ public static class ExpectedChargeCalculator
             PreviousMonthTotalDays: prevCoverage.TotalDaysInMonth,
             ExpenseReviewNotice: null,
             HasPeriodChargeableInvoices: hasPeriodInvoices,
-            ExpenseLines: lines);
+            ExpenseLines: lines,
+            IsMissingInvoices: isMissingInvoices);
     }
 
     public static ExpectedChargeResult? CalculateForTenantMonth(

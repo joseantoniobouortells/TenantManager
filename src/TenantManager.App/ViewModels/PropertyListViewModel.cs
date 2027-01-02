@@ -58,8 +58,12 @@ public class PropertyListViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedProperty, value))
             {
-                IsConfirmingDeleteProperty = false;
-                if (_selectedProperty != null) EditProperty();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedProperty != null)
+                {
+                    CancelDeleteProperty();
+                    EditProperty();
+                }
             }
         }
     }
@@ -100,6 +104,14 @@ public class PropertyListViewModel : ViewModelBase
         set => SetProperty(ref _editNotes, value);
     }
 
+    private bool _hasSaveError;
+    /// <summary>True when the last save failed, either of the form or of the active switch of a row.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
+    }
+
     public void LoadProperties()
     {
         _db.ChangeTracker.Clear();
@@ -107,6 +119,18 @@ public class PropertyListViewModel : ViewModelBase
         foreach (var property in _db.Properties.OrderBy(p => p.Name))
         {
             Properties.Add(property);
+        }
+
+        // The active switch and the deletion of a row reload the list with the form open, which must save over the
+        // reloaded record. If it is not in the list, the old one is kept so that saving does not create another property.
+        if (_editingProperty != null)
+        {
+            var reloaded = Properties.FirstOrDefault(p => p.Id == _editingProperty.Id);
+            _editingProperty = reloaded ?? _editingProperty;
+
+            // The property setter would open the form again and discard what was written.
+            _selectedProperty = reloaded;
+            OnPropertyChanged(nameof(SelectedProperty));
         }
     }
 
@@ -118,6 +142,7 @@ public class PropertyListViewModel : ViewModelBase
         EditCity = null;
         EditPostalCode = null;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -132,6 +157,7 @@ public class PropertyListViewModel : ViewModelBase
         EditCity = _editingProperty.City;
         EditPostalCode = _editingProperty.PostalCode;
         EditNotes = _editingProperty.Notes;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -162,9 +188,12 @@ public class PropertyListViewModel : ViewModelBase
             _editingProperty.Notes = EditNotes?.Trim();
         }
 
-        _db.SaveChanges();
-        LoadProperties();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
+
+        // Before reloading, which selects again the property of an open form.
         CancelEdit();
+        LoadProperties();
         _onPropertiesChanged();
     }
 
@@ -176,6 +205,7 @@ public class PropertyListViewModel : ViewModelBase
         EditCity = null;
         EditPostalCode = null;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = false;
     }
 
@@ -184,9 +214,11 @@ public class PropertyListViewModel : ViewModelBase
         if (parameter is Property property)
         {
             property.IsActive = !property.IsActive;
-            _db.SaveChanges();
+            HasSaveError = !_db.TrySaveChanges();
+            // Also after a failure: the switch of the row has already moved and must show the stored value.
             LoadProperties();
-            CancelEdit();
+            if (HasSaveError) return;
+
             _onPropertiesChanged();
         }
     }
@@ -198,40 +230,62 @@ public class PropertyListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteProperty, value);
     }
 
-    private Property? _propertyToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _propertyToDeleteId;
+    private int _activePropertyId;
+
+    /// <summary>Tells which property is active in the application. Another one closes a pending deletion.</summary>
+    public void SetActiveProperty(int propertyId)
+    {
+        // Every tab change and reload reports the same property again, and that must not discard it.
+        if (propertyId == _activePropertyId) return;
+
+        _activePropertyId = propertyId;
+        CancelDeleteProperty();
+    }
 
     private void DeleteProperty(object? param)
     {
         if (param is Property property)
         {
-            _propertyToDelete = property;
+            _propertyToDeleteId = property.Id;
+            HasDeleteError = false;
             IsConfirmingDeleteProperty = true;
         }
     }
 
     private void ConfirmDeleteProperty()
     {
-        if (_propertyToDelete != null)
+        if (_propertyToDeleteId is not int id) return;
+
+        HasDeleteError = !_db.TryDelete<Property>(p => p.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedProperty?.Id == id)
         {
-            _db.Properties.Remove(_propertyToDelete);
-            _db.SaveChanges();
-            
-            if (SelectedProperty?.Id == _propertyToDelete.Id)
-            {
-                SelectedProperty = null;
-            }
-            
-            _propertyToDelete = null;
-            IsConfirmingDeleteProperty = false;
-            LoadProperties();
-            CancelEdit();
-            _onPropertiesChanged();
+            SelectedProperty = null;
         }
+
+        HasSaveError = false;
+        if (_editingProperty?.Id == id) CancelEdit();
+        CancelDeleteProperty();
+        LoadProperties();
+        _onPropertiesChanged();
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteProperty()
     {
-        _propertyToDelete = null;
+        _propertyToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteProperty = false;
     }
 }

@@ -746,6 +746,8 @@ public class RemainingPaymentIssuesTests : IDisposable
 
         // Delete February payment and verify March still sees only Jan (+30) without corruption
         vm.DeletePayments(new[] { vm.Payments.Single(p => p.Payment.Id == febPaymentId) });
+        vm.ConfirmDeletePaymentCommand.Execute(null);
+        Assert.DoesNotContain(vm.Payments, p => p.Payment.Id == febPaymentId);
         Assert.Equal(30m, vm.GetTenantBalance(tenant1Id, beforeYear: 2026, beforeMonth: 3));
     }
 

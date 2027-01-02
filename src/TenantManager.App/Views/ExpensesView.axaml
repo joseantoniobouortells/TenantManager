@@ -108,9 +108,21 @@
                     <TextBlock Text="{DynamicResource NotesOptionalLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
                     <TextBox Text="{Binding ExpenseList.EditNotes}" AcceptsReturn="True" Height="60" />
                 </StackPanel>
+                <TextBlock Text="{DynamicResource FormFromAnotherPropertyNotice}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding ExpenseList.IsFormFromAnotherProperty}" />
+                <TextBlock Text="{DynamicResource SaveFailedNotice}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding ExpenseList.HasSaveError}" />
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                     <Button Content="{DynamicResource CancelButton}" Command="{Binding ExpenseList.CancelEditCommand}" Classes="Action" />
-                    <Button Content="{DynamicResource DeleteInvoiceButton}" Command="{Binding ExpenseList.DeleteInvoiceCommand}" Classes="Action" Foreground="{DynamicResource DangerBrush}" />
+                    <Button Content="{DynamicResource DeleteInvoiceButton}" Command="{Binding ExpenseList.DeleteInvoiceCommand}" IsVisible="{Binding ExpenseList.IsEditingExistingInvoice}" Classes="Action" Foreground="{DynamicResource DangerBrush}" />
                     <Button Content="{DynamicResource SaveInvoiceButton}" Command="{Binding ExpenseList.SaveInvoiceCommand}" Classes="Primary" />
                 </StackPanel>
             </StackPanel>
@@ -198,7 +210,7 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Width="320"
-                    Height="160"
+                    MinHeight="160"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="24">
@@ -206,6 +218,13 @@
                     <TextBlock Text="{DynamicResource DeleteInvoiceConfirm}" 
                              TextWrapping="Wrap" 
                              TextAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding ExpenseList.HasDeleteError}" />
                     <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding ExpenseList.CancelDeleteInvoiceCommand}" Classes="Action" />
                         <Button Content="{DynamicResource ConfirmButton}" Command="{Binding ExpenseList.ConfirmDeleteInvoiceCommand}" Classes="Primary" Background="{DynamicResource DangerBrush}" />
@@ -237,11 +256,26 @@
                         <ToggleSwitch IsChecked="{Binding ExpenseList.NewCategoryIsChargeable}" OnContent="{DynamicResource YesLabel}" OffContent="{DynamicResource NoLabel}" />
                     </StackPanel>
 
-                    <TextBlock Text="{Binding ExpenseList.CategoryErrorMessage}" 
-                               Foreground="{DynamicResource DangerBrush}" 
-                               TextWrapping="Wrap" 
-                               FontSize="12" 
-                               IsVisible="{Binding ExpenseList.CategoryErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <StackPanel Spacing="4" IsVisible="{Binding ExpenseList.HasCategoryInUseError}">
+                        <TextBlock Text="{DynamicResource CategoryInUseNotice}"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="{DynamicResource CategoryUsageCountLabel}" Foreground="{DynamicResource DangerBrush}" FontSize="12" />
+                            <TextBlock Text="{Binding ExpenseList.CategoryUsageCount}" Foreground="{DynamicResource DangerBrush}" FontSize="12" />
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock Text="{DynamicResource SaveFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               IsVisible="{Binding ExpenseList.HasCategorySaveError}" />
+                    <TextBlock Text="{DynamicResource CategoryDeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               IsVisible="{Binding ExpenseList.HasCategoryDeleteError}" />
 
                     <Grid ColumnDefinitions="Auto, *, Auto" Margin="0 8 0 0">
                         <Button Grid.Column="0" Content="{DynamicResource DeleteCategoryButton}" 

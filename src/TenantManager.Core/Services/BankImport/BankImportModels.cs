@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace TenantManager.Core.Services.BankImport;
 
@@ -54,7 +55,11 @@ public sealed record BankSheetRow(
 
 public sealed record BankSheetGrid(
     string SheetName,
-    IReadOnlyList<BankSheetRow> Rows);
+    IReadOnlyList<BankSheetRow> Rows)
+{
+    /// <summary>The sheet has more rows with content than the ones read.</summary>
+    public bool IsTruncated { get; init; }
+}
 
 public sealed record BankWorkbookData(
     string SourceFileName,
@@ -179,7 +184,16 @@ public sealed record BankPreviewRow(
     bool NeedsReview,
     IReadOnlyList<string> ReviewReasons,
     IReadOnlyList<BankDuplicateMatch> ProbableDuplicates,
-    IReadOnlyList<BankReversalPairMatch> PotentialReversalPairs);
+    IReadOnlyList<BankReversalPairMatch> PotentialReversalPairs,
+    // Amount cell as written in the file, used to check its format. Not part of the preview output.
+    [property: JsonIgnore] string RawAmount = "")
+{
+    /// <summary>All the cells of the row as written in the file, mapped or not. Not part of the preview output.</summary>
+    internal IReadOnlyList<string> RawCells { get; init; } = Array.Empty<string>();
+
+    /// <summary>Result of <see cref="ChargeColumnSignRule"/>, also if keywords decide the classification. Not part of the preview output.</summary>
+    internal ChargeSignRefusal? ChargeSignRefusal { get; init; }
+}
 
 public sealed record BankImportPreviewSummary(
     int TotalDataRows,

@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
 using TenantManager.App.Domain;
@@ -16,11 +20,14 @@ public class PaymentDisplayItem
     public string TenantName { get; set; } = string.Empty;
     /// <summary>True when TenantName shows the internal id because the tenant no longer exists.</summary>
     public bool IsTenantUnknown { get; init; }
+    public bool IsPaid => Payment.Status == PaymentStatus.Paid;
+    public bool IsPartial => Payment.Status == PaymentStatus.Partial;
 }
 
 public class MonthlyPaymentListViewModel : ViewModelBase
 {
     private readonly AppDbContext _db;
+    private readonly Func<string, string?> _findText;
     private List<PaymentDisplayItem> _allPayments = new();
     private string _searchQuery = string.Empty;
     private string _sortColumn = "Year";
@@ -57,6 +64,11 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private bool _hasExportError;
 
     private int _currentPropertyId;
+    // The form belongs to the property where it was opened: its tenants, charges and balances come from here.
+    private int _formPropertyId;
+    // Stored content of the edited payment when the form was opened. Null in a new payment.
+    private MonthlyPayment? _editedPaymentAtOpening;
+    private bool _isEditedPaymentChanged;
 
     private static readonly int CurrentYear = DateTime.Today.Year;
 
@@ -64,9 +76,11 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
     }
 
-    public MonthlyPaymentListViewModel(AppDbContext db)
+    /// <param name="findText">Finds a text of the active language by its resource key; by default, in the application resources.</param>
+    public MonthlyPaymentListViewModel(AppDbContext db, Func<string, string?>? findText = null)
     {
         _db = db;
+        _findText = findText ?? FindApplicationText;
         Payments = new ObservableCollection<PaymentDisplayItem>();
         PendingPayments = new ObservableCollection<ComputedPendingPayment>();
         AvailableTenants = new ObservableCollection<Tenant>();
@@ -122,8 +136,12 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedItem, value))
             {
-                IsConfirmingDeletePayment = false;
-                if (_selectedItem != null) EditPayment();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedItem != null)
+                {
+                    CancelDeletePayment();
+                    EditPayment();
+                }
             }
         }
     }
@@ -134,9 +152,48 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _isEditing, value))
+            {
                 OnPropertyChanged(nameof(IsEditingExisting));
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+            }
         }
     }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+    }
+
+    /// <summary>
+    /// True when the stored payment is no longer as it was when the form was opened, so saving the form would undo
+    /// that change and is refused.
+    /// </summary>
+    public bool IsEditedPaymentChanged
+    {
+        get => _isEditedPaymentChanged;
+        private set => SetProperty(ref _isEditedPaymentChanged, value);
+    }
+
+    /// <summary>Called each time that the form is opened or closed, when _editingPayment is already set.</summary>
+    private void RememberEditedPayment()
+    {
+        // The list may be out of date; the original values are what the list read.
+        _editedPaymentAtOpening = _editingPayment == null
+            ? null
+            : (MonthlyPayment)_db.Entry(_editingPayment).OriginalValues.ToObject();
+        IsEditedPaymentChanged = false;
+    }
+
+    private bool DiffersFromOpening(MonthlyPayment stored) =>
+        _editedPaymentAtOpening is { } opened &&
+        (stored.PropertyId, stored.TenantId, stored.Year, stored.Month, stored.ExpectedRentAmount,
+            stored.ExpectedExpenseAmount, stored.PaidAmount, stored.Status, stored.PaidDate, stored.Notes) !=
+        (opened.PropertyId, opened.TenantId, opened.Year, opened.Month, opened.ExpectedRentAmount,
+            opened.ExpectedExpenseAmount, opened.PaidAmount, opened.Status, opened.PaidDate, opened.Notes);
 
     public bool IsRegisteringPending
     {
@@ -302,8 +359,23 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 EditSelectedTenant.Id,
                 excludePaymentId: _editingPayment?.Id,
                 beforeYear: beforeYear,
-                beforeMonth: beforeMonth)
+                beforeMonth: beforeMonth,
+                propertyId: _formPropertyId)
             : 0m;
+    }
+
+    /// <summary>
+    /// Updates the balance of an open form after other payments change. What the user wrote stays; an amount that is
+    /// still the suggested one follows the new balance, so that it is not saved with the old one.
+    /// </summary>
+    private void RefreshOpenFormBalance()
+    {
+        if (!IsEditing) return;
+
+        var shownBalance = EditPriorBalance;
+        RefreshEditPriorBalance();
+        if (EditPriorBalance != shownBalance && _editingPayment == null && !_isPaidAmountManuallyEdited)
+            SetEditPaidAmountProgrammatically(EditSuggestedPaidAmount);
     }
 
     public decimal EditPaidAmount
@@ -440,7 +512,10 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     public void LoadPayments(int propertyId)
     {
+        if (propertyId != _currentPropertyId) CancelDeletePayment();
+
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -461,10 +536,39 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             });
         }
 
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        if (_editingPayment != null &&
+            _allPayments.FirstOrDefault(p => p.Payment.Id == _editingPayment.Id)?.Payment is { } reloaded)
+        {
+            _editingPayment = reloaded;
+            IsEditedPaymentChanged = DiffersFromOpening(reloaded);
+        }
+        RefreshOpenFormBalance();
+
         // 2. Compute pending payments automatically from active contracts
         ComputePendingPayments(tenantLookup);
 
         ApplyFiltersAndSort();
+    }
+
+    /// <summary>
+    /// Shows payments that have just changed, also from another AppDbContext. Unlike <see cref="LoadPayments"/>, it
+    /// keeps the selection and closes the delete confirmation; both keep the open form, the search and the order.
+    /// </summary>
+    public void RefreshPayments(int propertyId)
+    {
+        if (propertyId == 0 || propertyId != _currentPropertyId) return;
+
+        // The payment to delete may be the one that has changed: the user must ask again with the new data in view.
+        CancelDeletePayment();
+
+        var selectedId = _selectedItem?.Payment.Id;
+        LoadPayments(propertyId);
+        if (selectedId == null) return;
+
+        // The property setter would open the form again and discard its changes.
+        _selectedItem = Payments.FirstOrDefault(p => p.Payment.Id == selectedId);
+        OnPropertyChanged(nameof(SelectedItem));
     }
 
     /// <summary>
@@ -608,6 +712,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 (i.TenantName?.ToLowerInvariant().Contains(q) ?? false) ||
                 i.Payment.Year.ToString().Contains(q) ||
                 i.Payment.Month.ToString().Contains(q) ||
+                ContainsIgnoringCaseAndAccents(GetStatusText(i.Payment.Status), q) ||
                 i.Payment.Status.ToString().ToLowerInvariant().Contains(q));
         }
 
@@ -617,7 +722,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             "Year" => _sortAscending ? filtered.OrderBy(i => i.Payment.Year).ThenBy(i => i.Payment.Month) : filtered.OrderByDescending(i => i.Payment.Year).ThenByDescending(i => i.Payment.Month),
             "Month" => _sortAscending ? filtered.OrderBy(i => i.Payment.Month) : filtered.OrderByDescending(i => i.Payment.Month),
             "Total" => _sortAscending ? filtered.OrderBy(i => i.Payment.ExpectedRentAmount + i.Payment.ExpectedExpenseAmount) : filtered.OrderByDescending(i => i.Payment.ExpectedRentAmount + i.Payment.ExpectedExpenseAmount),
-            "Status" => _sortAscending ? filtered.OrderBy(i => i.Payment.Status.ToString()) : filtered.OrderByDescending(i => i.Payment.Status.ToString()),
+            "Status" => _sortAscending ? filtered.OrderBy(i => GetStatusText(i.Payment.Status)) : filtered.OrderByDescending(i => GetStatusText(i.Payment.Status)),
             _ => filtered.OrderByDescending(i => i.Payment.Year).ThenByDescending(i => i.Payment.Month)
         };
 
@@ -628,6 +733,33 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         HasExportError = false;
         OnPropertyChanged(nameof(CanExportCsv));
     }
+
+    /// <summary>Searches and sorts again with the texts of the new language, without reloading an open form.</summary>
+    public void RefreshLanguage()
+    {
+        var selected = _selectedItem;
+        ApplyFiltersAndSort();
+
+        // Rebuilding the list clears its selection. The property setter would discard the changes of the open form.
+        if (selected != null && _selectedItem == null && Payments.Contains(selected))
+        {
+            _selectedItem = selected;
+            OnPropertyChanged(nameof(SelectedItem));
+        }
+    }
+
+    /// <summary>Status text shown in the list, or the internal name when there are no resources.</summary>
+    private string GetStatusText(PaymentStatus status) =>
+        _findText($"Payment{status}StatusText") ?? status.ToString();
+
+    private static string? FindApplicationText(string key) =>
+        Application.Current != null && Application.Current.TryGetResource(key, null, out var resource)
+            ? resource as string
+            : null;
+
+    private static bool ContainsIgnoringCaseAndAccents(string text, string query) =>
+        CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+            text, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
 
     // ─── CSV export ──────────────────────────────────────────────────────────
 
@@ -650,17 +782,22 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Register pending payment ────────────────────────────────────────────
 
+    /// <param name="propertyId">Property of the balance; by default, the loaded one.</param>
     public decimal GetTenantBalance(
         int tenantId,
         int? excludePaymentId = null,
         int? beforeYear = null,
-        int? beforeMonth = null)
+        int? beforeMonth = null,
+        int? propertyId = null)
     {
+        int balancePropertyId = propertyId ?? _currentPropertyId;
+        // Without tracking: a tracked payment would keep its old values after another context changes it.
         var payments = _db.MonthlyPayments
-            .Where(p => p.TenantId == tenantId && p.PropertyId == _currentPropertyId)
+            .AsNoTracking()
+            .Where(p => p.TenantId == tenantId && p.PropertyId == balancePropertyId)
             .ToList();
         return TenantBalanceCalculator.CalculateBalance(
-            payments, tenantId, _currentPropertyId, excludePaymentId, beforeYear, beforeMonth);
+            payments, tenantId, balancePropertyId, excludePaymentId, beforeYear, beforeMonth);
     }
 
     private void StartRegisterPending(ComputedPendingPayment? pending)
@@ -672,6 +809,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = pending;
             _editingPayment = null;
+            RememberEditedPayment();
+            SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
             ExpenseProposalInfoText = string.Empty;
@@ -719,6 +858,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             _pendingBeingRegistered = null;
             _editingPayment = null;
+            RememberEditedPayment();
+            SetFormProperty(_currentPropertyId);
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
             ExpenseProposalInfoText = string.Empty;
@@ -761,6 +902,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         try
         {
             _editingPayment = SelectedItem.Payment;
+            RememberEditedPayment();
+            SetFormProperty(_editingPayment.PropertyId);
             _pendingBeingRegistered = null;
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
@@ -816,7 +959,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     private void ApplyNewPaymentProposal()
     {
         ExpenseProposalInfoText = string.Empty;
-        if (EditSelectedTenant == null || _currentPropertyId == 0)
+        if (EditSelectedTenant == null || _formPropertyId == 0)
         {
             ApplyPartialCoverageReviewState(false, null, 0, 0);
             if (!_isPaidAmountManuallyEdited)
@@ -884,7 +1027,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void ProposeExpenses()
     {
-        if (EditSelectedTenant == null || _currentPropertyId == 0) return;
+        if (EditSelectedTenant == null || _formPropertyId == 0) return;
 
         int year = (int)EditYear;
         int month = (int)EditMonth;
@@ -936,19 +1079,89 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     private void SavePayment()
     {
+        // With another property loaded the form stays open, unsaved. The view shows IsFormFromAnotherProperty.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (EditSelectedTenant == null) return;
         if (RequiresExpenseReview && !IsExpenseReviewConfirmed) return;
 
         SaveErrorMessage = string.Empty;
         MonthlyPayment? addedPayment = null;
+        bool isChanged;
 
+        try
+        {
+            // BEGIN IMMEDIATE: no accepted payment can be saved between the check and the form.
+            using var transaction = _db.Database.BeginTransaction();
+            isChanged = IsStoredPaymentChanged();
+            if (!isChanged)
+            {
+                addedPayment = ApplyForm();
+                // LoadPayments clears the tracked entities, so a failed commit leaves them as unsaved.
+                _db.SaveChanges(acceptAllChangesOnSuccess: false);
+                transaction.Commit();
+            }
+        }
+        catch (Exception ex) when (ex is DbUpdateException or SqliteException)
+        {
+            if (addedPayment != null)
+                _db.Entry(addedPayment).State = EntityState.Detached;
+            RestoreEditedPayment();
+
+            SaveErrorMessage = IsDuplicatePayment(ex)
+                ? "Ya existe un pago registrado para este inquilino en ese mes y año."
+                : _findText("PaymentSaveFailedNotice") ?? "No se ha podido guardar el pago. Inténtalo de nuevo.";
+            return;
+        }
+
+        if (isChanged)
+        {
+            // The form stays open, unsaved. The list shows the new data to open it again.
+            RefreshPayments(_currentPropertyId);
+            IsEditedPaymentChanged = true;
+            return;
+        }
+
+        _editedPaymentAtOpening = null;
+        LoadPayments(_currentPropertyId);
+        CancelEdit();
+    }
+
+    /// <summary>True for SQLITE_CONSTRAINT_UNIQUE: the tenant already has a payment in that month.</summary>
+    private static bool IsDuplicatePayment(Exception ex) =>
+        (ex as SqliteException ?? ex.InnerException as SqliteException)
+            is { SqliteErrorCode: 19, SqliteExtendedErrorCode: 2067 };
+
+    /// <summary>Undoes ApplyForm after a failed save, so that a later save of the context does not write the form.</summary>
+    private void RestoreEditedPayment()
+    {
+        if (_editingPayment == null) return;
+
+        var entry = _db.Entry(_editingPayment);
+        if (entry.State != EntityState.Modified) return;
+
+        entry.CurrentValues.SetValues(entry.OriginalValues);
+        entry.State = EntityState.Unchanged;
+    }
+
+    private bool IsStoredPaymentChanged()
+    {
+        if (_editingPayment == null) return false;
+
+        var stored = _db.MonthlyPayments.AsNoTracking().FirstOrDefault(p => p.Id == _editingPayment.Id);
+        return stored != null && DiffersFromOpening(stored);
+    }
+
+    /// <summary>Copies the form to the edited payment, or to a new one that it adds and returns.</summary>
+    private MonthlyPayment? ApplyForm()
+    {
         if (_editingPayment == null)
         {
             // New record (registering a pending payment)
-            addedPayment = new MonthlyPayment
+            var addedPayment = new MonthlyPayment
             {
-                PropertyId = _currentPropertyId,
-                TenantId = EditSelectedTenant.Id,
+                PropertyId = _formPropertyId,
+                TenantId = EditSelectedTenant!.Id,
                 Year = (int)EditYear,
                 Month = (int)EditMonth,
                 ExpectedRentAmount = EditExpectedRentAmount,
@@ -959,36 +1172,20 @@ public class MonthlyPaymentListViewModel : ViewModelBase
                 Notes = EditNotes?.Trim()
             };
             _db.MonthlyPayments.Add(addedPayment);
-        }
-        else
-        {
-            // Update existing record
-            _editingPayment.TenantId = EditSelectedTenant.Id;
-            _editingPayment.Year = (int)EditYear;
-            _editingPayment.Month = (int)EditMonth;
-            _editingPayment.ExpectedRentAmount = EditExpectedRentAmount;
-            _editingPayment.ExpectedExpenseAmount = EditExpectedExpenseAmount;
-            _editingPayment.PaidAmount = EditPaidAmount;
-            _editingPayment.Status = EditStatus;
-            _editingPayment.PaidDate = EditPaidDate?.DateTime;
-            _editingPayment.Notes = EditNotes?.Trim();
+            return addedPayment;
         }
 
-        try
-        {
-            _db.SaveChanges();
-        }
-        catch (DbUpdateException)
-        {
-            if (addedPayment != null)
-                _db.Entry(addedPayment).State = EntityState.Detached;
-
-            SaveErrorMessage = "Ya existe un pago registrado para este inquilino en ese mes y año.";
-            return;
-        }
-
-        LoadPayments(_currentPropertyId);
-        CancelEdit();
+        // Update existing record
+        _editingPayment.TenantId = EditSelectedTenant!.Id;
+        _editingPayment.Year = (int)EditYear;
+        _editingPayment.Month = (int)EditMonth;
+        _editingPayment.ExpectedRentAmount = EditExpectedRentAmount;
+        _editingPayment.ExpectedExpenseAmount = EditExpectedExpenseAmount;
+        _editingPayment.PaidAmount = EditPaidAmount;
+        _editingPayment.Status = EditStatus;
+        _editingPayment.PaidDate = EditPaidDate?.DateTime;
+        _editingPayment.Notes = EditNotes?.Trim();
+        return null;
     }
 
     private void CancelEdit()
@@ -997,6 +1194,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         try
         {
             _editingPayment = null;
+            RememberEditedPayment();
             _pendingBeingRegistered = null;
             _isPaidAmountManuallyEdited = false;
             SaveErrorMessage = string.Empty;
@@ -1030,15 +1228,15 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Delete ──────────────────────────────────────────────────────────────
 
+    /// <summary>Asks for confirmation to delete the given payments. They are deleted all together or none.</summary>
     public void DeletePayments(IEnumerable<PaymentDisplayItem> itemsToDelete)
     {
-        if (itemsToDelete == null || !itemsToDelete.Any()) return;
+        var ids = itemsToDelete.Select(i => i.Payment.Id).Distinct().ToList();
+        if (ids.Count == 0) return;
 
-        foreach (var item in itemsToDelete)
-            _db.MonthlyPayments.Remove(item.Payment);
-
-        _db.SaveChanges();
-        LoadPayments(_currentPropertyId);
+        SetPaymentsToDelete(ids);
+        HasDeleteError = false;
+        IsConfirmingDeletePayment = true;
     }
 
     private bool _isConfirmingDeletePayment;
@@ -1054,36 +1252,51 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     public bool IsMainContentEnabled => !IsConfirmingDeletePayment && !IsShowingExplanation;
 
-    private PaymentDisplayItem? _paymentToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifiers and not the records, which are no longer tracked after a reload.
+    private List<int> _paymentsToDeleteIds = new();
+
+    /// <summary>Number of payments that the open confirmation would delete.</summary>
+    public int PaymentsToDeleteCount => _paymentsToDeleteIds.Count;
+
+    private void SetPaymentsToDelete(List<int> ids)
+    {
+        _paymentsToDeleteIds = ids;
+        OnPropertyChanged(nameof(PaymentsToDeleteCount));
+    }
 
     private void DeletePayment(object? param)
     {
-        if (param is PaymentDisplayItem item)
-        {
-            _paymentToDelete = item;
-            IsConfirmingDeletePayment = true;
-        }
+        if (param is PaymentDisplayItem item) DeletePayments(new[] { item });
     }
 
     private void ConfirmDeletePayment()
     {
-        if (_paymentToDelete != null)
-        {
-            _db.MonthlyPayments.Remove(_paymentToDelete.Payment);
-            _db.SaveChanges();
+        var ids = _paymentsToDeleteIds;
+        if (ids.Count == 0) return;
 
-            if (SelectedItem?.Payment?.Id == _paymentToDelete.Payment.Id)
-                SelectedItem = null;
+        HasDeleteError = !_db.TryDelete<MonthlyPayment>(p => ids.Contains(p.Id));
+        if (HasDeleteError) return;
 
-            _paymentToDelete = null;
-            IsConfirmingDeletePayment = false;
-            LoadPayments(_currentPropertyId);
-        }
+        // A form open for another payment is kept.
+        if (_editingPayment != null && ids.Contains(_editingPayment.Id)) CancelEdit();
+
+        CancelDeletePayment();
+        RefreshPayments(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeletePayment()
     {
-        _paymentToDelete = null;
+        SetPaymentsToDelete(new List<int>());
+        HasDeleteError = false;
         IsConfirmingDeletePayment = false;
     }
 
@@ -1195,7 +1408,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         var monthStart = new DateOnly(targetYear, targetMonth, 1);
         var monthEnd = new DateOnly(targetYear, targetMonth, DateTime.DaysInMonth(targetYear, targetMonth));
 
-        var propertyContracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == _currentPropertyId).ToList();
+        var propertyContracts = _db.RentalContracts.Include(c => c.ExpenseOverrides).Where(c => c.PropertyId == _formPropertyId).ToList();
         var contractIds = propertyContracts.Select(c => c.Id).ToList();
         var propertyExtensions = _db.RentalContractExtensions.Where(e => contractIds.Contains(e.RentalContractId)).ToList();
 
@@ -1212,7 +1425,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             .ToHashSet();
 
         foreach (var tenant in _db.Tenants
-            .Where(t => t.PropertyId == _currentPropertyId)
+            .Where(t => t.PropertyId == _formPropertyId)
             .ToList()
             .Where(t => activeTenantIds.Contains(t.Id) || t.Id == includeTenantId)
             .OrderBy(t => t.FullName))
@@ -1225,14 +1438,14 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     {
         var contracts = _db.RentalContracts
             .Include(c => c.ExpenseOverrides)
-            .Where(c => c.TenantId == tenantId && c.PropertyId == _currentPropertyId)
+            .Where(c => c.TenantId == tenantId && c.PropertyId == _formPropertyId)
             .ToList();
         var contractIds = contracts.Select(c => c.Id).ToList();
         var extensions = _db.RentalContractExtensions
             .Where(e => contractIds.Contains(e.RentalContractId))
             .ToList();
         var propertyInvoices = _db.ExpenseInvoices
-            .Where(i => i.PropertyId == _currentPropertyId)
+            .Where(i => i.PropertyId == _formPropertyId)
             .ToList();
         var allCategories = _db.ExpenseCategories.ToList();
 

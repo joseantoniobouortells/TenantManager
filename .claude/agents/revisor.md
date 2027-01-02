@@ -32,4 +32,4 @@ Antes de informar de un hallazgo, compruébalo en el código. No des por buenos 
 - **Hallazgos:** gravedad (alta, media o baja), archivo y línea, problema y dirección de la solución. No reescribas el código.
 - Solo los hallazgos de gravedad alta o media justifican NO APTO.
 
-Usa comandos sencillos, uno por llamada. En `docs/memory.md`, busca solo lo relacionado; no la leas entera.
+Usa comandos sencillos, uno por llamada. En `docs/memory.md`, lee los «Avisos generales» y la sección del tema, y comprueba que siguen siendo ciertos tras el cambio. Empieza por `git diff --stat` y revisa después archivo por archivo.

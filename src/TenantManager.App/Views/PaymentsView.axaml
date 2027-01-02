@@ -52,7 +52,16 @@
                         </StackPanel>
                         <StackPanel Grid.Column="0" Grid.Row="2" Margin="0 0 8 12">
                             <TextBlock Text="{DynamicResource StatusHeader}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0 0 0 4"/>
-                            <ComboBox ItemsSource="{Binding PaymentList.AvailableStatuses}" SelectedItem="{Binding PaymentList.EditStatus}" HorizontalAlignment="Stretch" />
+                            <ComboBox ItemsSource="{Binding PaymentList.AvailableStatuses}" SelectedItem="{Binding PaymentList.EditStatus}" HorizontalAlignment="Stretch">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Panel>
+                                            <TextBlock Text="{DynamicResource PaymentPaidStatusText}" IsVisible="{Binding Converter={StaticResource EqualityConverter}, ConverterParameter=Paid}" />
+                                            <TextBlock Text="{DynamicResource PaymentPartialStatusText}" IsVisible="{Binding Converter={StaticResource EqualityConverter}, ConverterParameter=Partial}" />
+                                        </Panel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
                         </StackPanel>
 
                         <!-- Col 2 -->
@@ -130,6 +139,18 @@
                                       FontSize="12" />
                         </StackPanel>
                     </Border>
+                    <TextBlock Text="{DynamicResource FormFromAnotherPropertyNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding PaymentList.IsFormFromAnotherProperty}" />
+                    <TextBlock Text="{DynamicResource EditedPaymentChangedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding PaymentList.IsEditedPaymentChanged}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelEditCommand}" Classes="Action" />
                         <Button Content="{DynamicResource SavePaymentButton}" Command="{Binding PaymentList.SavePaymentCommand}" IsEnabled="{Binding PaymentList.CanSavePayment}" Classes="Primary" />
@@ -229,7 +250,8 @@
                             <TextBlock Grid.Column="3" Text="{Binding Payment.ExpectedRentAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="4" Text="{Binding Payment.ExpectedExpenseAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="5" Text="{Binding Payment.PaidAmount, StringFormat='{}{0:F2}'}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="6" Text="{Binding Payment.Status, Converter={StaticResource PaymentStatusConverter}}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="6" Text="{DynamicResource PaymentPaidStatusText}" IsVisible="{Binding IsPaid}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="6" Text="{DynamicResource PaymentPartialStatusText}" IsVisible="{Binding IsPartial}" VerticalAlignment="Center" FontWeight="SemiBold" />
                             <TextBlock Grid.Column="7" Text="{Binding Payment.PaidDate, StringFormat='{}{0:d}'}" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <Button Command="{Binding $parent[UserControl].DataContext.PaymentList.ExplainHistoricalPaymentCommand}"
@@ -256,13 +278,24 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Width="320"
-                    Height="160"
+                    MinHeight="160"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="20">
                 <StackPanel Spacing="16" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource ConfirmDeleteTitle}" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                        <TextBlock Text="{DynamicResource PaymentsToDeleteLabel}" FontSize="12" />
+                        <TextBlock Text="{Binding PaymentList.PaymentsToDeleteCount}" FontSize="12" FontWeight="SemiBold" />
+                    </StackPanel>
                     <TextBlock Text="{DynamicResource CannotUndoMsg}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding PaymentList.HasDeleteError}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <Button Content="{DynamicResource ConfirmButton}" Command="{Binding PaymentList.ConfirmDeletePaymentCommand}" Classes="Primary" Background="{DynamicResource DangerBrush}" />
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelDeletePaymentCommand}" Classes="Action" />

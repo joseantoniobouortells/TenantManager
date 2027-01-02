@@ -39,6 +39,7 @@ public class MainViewModel : ViewModelBase
         ExpenseList = new ExpenseInvoiceListViewModel();
         Dashboard = new DashboardViewModel();
         Settings = new SettingsViewModel();
+        Settings.LanguageChanged += PaymentList.RefreshLanguage;
         PropertyList = new PropertyListViewModel(LoadProperties);
         Assistant = new AssistantViewModel(() => SelectedProperty?.Id ?? 0, () => SelectedProperty?.Name ?? "Vivienda");
 
@@ -74,6 +75,7 @@ public class MainViewModel : ViewModelBase
     {
         if (SelectedProperty == null) return;
 
+        PropertyList.SetActiveProperty(SelectedProperty.Id);
         RoomList.LoadRooms(SelectedProperty.Id);
         GarageSpotList.LoadGarageSpots(SelectedProperty.Id);
         TenantList.LoadTenants(SelectedProperty.Id);
@@ -82,6 +84,26 @@ public class MainViewModel : ViewModelBase
         ExpenseList.LoadInvoices(SelectedProperty.Id);
         Dashboard.Refresh(SelectedProperty.Id);
         Assistant.RefreshSettings();
+    }
+
+    /// <summary>Shows expenses saved by another AppDbContext, without losing an expense that is being edited.</summary>
+    public void RefreshExpenses(int propertyId)
+    {
+        // Another property loads its data when it is selected.
+        if (SelectedProperty?.Id != propertyId) return;
+
+        ExpenseList.AddNewInvoices(propertyId);
+        Dashboard.Refresh(propertyId);
+    }
+
+    /// <summary>Shows payments saved by another AppDbContext, without losing a payment that is being edited.</summary>
+    public void RefreshPayments(int propertyId)
+    {
+        // Another property loads its data when it is selected.
+        if (SelectedProperty?.Id != propertyId) return;
+
+        PaymentList.RefreshPayments(propertyId);
+        Dashboard.Refresh(propertyId);
     }
 
     private void LoadProperties()

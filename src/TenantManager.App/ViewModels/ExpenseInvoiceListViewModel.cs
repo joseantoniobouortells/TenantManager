@@ -29,7 +29,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private bool _isEditingExistingCategory;
     private string _newCategoryName = string.Empty;
     private bool _newCategoryIsChargeable;
-    private string _categoryErrorMessage = string.Empty;
+    private int _categoryUsageCount;
 
     private decimal _editYear;
     private decimal _editMonth;
@@ -38,6 +38,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private string _editFilePath = string.Empty;
     private byte[]? _editFileContent;
     private int _currentPropertyId;
+    private int _formPropertyId;
     private bool _hasExportError;
 
     public ExpenseInvoiceListViewModel() : this(new AppDbContext())
@@ -66,7 +67,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         StartNewCategoryCommand = new RelayCommand(_ => StartNewCategory());
         StartEditCategoryCommand = new RelayCommand(_ => StartEditCategory());
         SaveNewCategoryCommand = new RelayCommand(_ => SaveCategory());
-        CancelNewCategoryCommand = new RelayCommand(_ => { IsManagingCategory = false; });
+        CancelNewCategoryCommand = new RelayCommand(_ => { ClearCategoryErrors(); IsManagingCategory = false; });
         DeleteCategoryCommand = new RelayCommand(_ => DeleteCategory());
     }
 
@@ -99,8 +100,12 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedInvoice, value))
             {
-                IsConfirmingDeleteInvoice = false;
-                if (_selectedInvoice != null) EditInvoice();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedInvoice != null)
+                {
+                    CancelDeleteInvoice();
+                    EditInvoice();
+                }
                 OnPropertyChanged(nameof(HasSelectedInvoice));
                 OnPropertyChanged(nameof(SelectedInvoiceHasFile));
             }
@@ -110,7 +115,30 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
+    }
+
+    /// <summary>True when the form edits a stored expense, and false when it adds one or is closed.</summary>
+    public bool IsEditingExistingInvoice => _editingInvoice != null;
+
+    private void SetEditingInvoice(ExpenseInvoice? invoice)
+    {
+        _editingInvoice = invoice;
+        // The form can change from a stored expense to a new one without closing, so IsEditing does not notify it.
+        OnPropertyChanged(nameof(IsEditingExistingInvoice));
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
     }
 
     public string SearchQuery
@@ -173,7 +201,18 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         set => SetProperty(ref _isManagingCategory, value);
     }
 
-    public string CategoryOverlayTitle => _isEditingExistingCategory ? "Editar Categoría" : "Añadir Categoría de Gasto";
+    /// <summary>True when the category form edits a stored category, and false when it adds one.</summary>
+    public bool IsEditingExistingCategory
+    {
+        get => _isEditingExistingCategory;
+        private set
+        {
+            if (SetProperty(ref _isEditingExistingCategory, value))
+                OnPropertyChanged(nameof(CategoryOverlayTitle));
+        }
+    }
+
+    public string CategoryOverlayTitle => IsEditingExistingCategory ? "Editar Categoría" : "Añadir Categoría de Gasto";
 
     public string NewCategoryName
     {
@@ -187,10 +226,49 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         set => SetProperty(ref _newCategoryIsChargeable, value);
     }
 
-    public string CategoryErrorMessage
+    /// <summary>Number of expenses that prevented the last deletion of the category, or 0.</summary>
+    public int CategoryUsageCount
     {
-        get => _categoryErrorMessage;
-        set => SetProperty(ref _categoryErrorMessage, value);
+        get => _categoryUsageCount;
+        private set
+        {
+            if (SetProperty(ref _categoryUsageCount, value))
+                OnPropertyChanged(nameof(HasCategoryInUseError));
+        }
+    }
+
+    /// <summary>True when the category was not deleted because there are expenses that use it.</summary>
+    public bool HasCategoryInUseError => CategoryUsageCount > 0;
+
+    private bool _hasCategorySaveError;
+    /// <summary>True when the last save of the category form failed.</summary>
+    public bool HasCategorySaveError
+    {
+        get => _hasCategorySaveError;
+        private set => SetProperty(ref _hasCategorySaveError, value);
+    }
+
+    private bool _hasCategoryDeleteError;
+    /// <summary>True when the category could not be deleted, for example because a contract uses it.</summary>
+    public bool HasCategoryDeleteError
+    {
+        get => _hasCategoryDeleteError;
+        private set => SetProperty(ref _hasCategoryDeleteError, value);
+    }
+
+    private void ClearCategoryErrors()
+    {
+        CategoryUsageCount = 0;
+        HasCategorySaveError = false;
+        HasCategoryDeleteError = false;
+    }
+
+    private bool _hasSaveError;
+    /// <summary>True when the last save of the expense form failed.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
     }
 
     public decimal EditYear
@@ -235,14 +313,20 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     public void LoadInvoices(int propertyId)
     {
+        if (propertyId != _currentPropertyId) CancelDeleteInvoice();
+
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
         
         var categories = _db.ExpenseCategories.OrderBy(c => c.Name).ToList();
+        // Clearing the list makes the ComboBox set EditCategory to null, so the choice is kept and restored.
+        var editCategoryId = EditCategory?.Id;
         AvailableCategories.Clear();
         foreach (var c in categories) AvailableCategories.Add(c);
+        EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == editCategoryId);
 
         // Update filters
         FilterCategories.Clear();
@@ -251,7 +335,12 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         SelectedFilterCategory = FilterCategories.FirstOrDefault();
 
         _allInvoices = _db.ExpenseInvoices.Where(i => i.PropertyId == propertyId).ToList();
-        
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another expense.
+        if (_editingInvoice != null)
+            _editingInvoice = _allInvoices.FirstOrDefault(i => i.Id == _editingInvoice.Id) ?? _editingInvoice;
+
         FilterYears.Clear();
         FilterYears.Add("Todos los años");
         var distinctYears = _allInvoices.Select(i => i.Year).Distinct().OrderByDescending(y => y).ToList();
@@ -270,6 +359,57 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         }
         
         ApplyFiltersAndSort();
+    }
+
+    /// <summary>
+    /// Adds to the list the expenses saved by another AppDbContext. Unlike <see cref="LoadInvoices"/>, it keeps the
+    /// tracked entities, the selection, the filters and the category lists.
+    /// </summary>
+    public void AddNewInvoices(int propertyId)
+    {
+        if (propertyId == 0 || propertyId != _currentPropertyId) return;
+
+        var knownIds = _allInvoices.Select(i => i.Id).ToHashSet();
+        var newInvoices = _db.ExpenseInvoices
+            .Where(i => i.PropertyId == propertyId)
+            .OrderBy(i => i.Id)
+            .Select(i => i.Id)
+            .ToList()
+            .Where(id => !knownIds.Contains(id))
+            .Select(id => _db.ExpenseInvoices.Find(id))
+            .OfType<ExpenseInvoice>()
+            .ToList();
+        if (newInvoices.Count == 0) return;
+
+        var categories = _db.ExpenseCategories.AsNoTracking().ToDictionary(c => c.Id);
+        foreach (var invoice in newInvoices)
+        {
+            if (categories.TryGetValue(invoice.CategoryId, out var category))
+            {
+                invoice.CategoryName = category.Name;
+                invoice.IsChargeableToTenant = category.IsChargeable;
+            }
+            _allInvoices.Add(invoice);
+
+            var year = invoice.Year.ToString();
+            if (!FilterYears.Contains(year))
+            {
+                // The first item means all years; the rest are in descending order.
+                int position = 1;
+                while (position < FilterYears.Count && int.Parse(FilterYears[position]) > invoice.Year) position++;
+                FilterYears.Insert(position, year);
+            }
+        }
+
+        // Clearing the list would also clear the selection, so each new expense is inserted in its place.
+        int index = 0;
+        foreach (var invoice in GetFilteredAndSorted())
+        {
+            if (index >= Invoices.Count || !ReferenceEquals(Invoices[index], invoice))
+                Invoices.Insert(index, invoice);
+            index++;
+        }
+        OnPropertyChanged(nameof(CanExportCsv));
     }
 
     private void Sort(string? column)
@@ -295,7 +435,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         ApplyFiltersAndSort();
     }
 
-    private void ApplyFiltersAndSort()
+    private System.Collections.Generic.IEnumerable<ExpenseInvoice> GetFilteredAndSorted()
     {
         var filtered = _allInvoices.AsEnumerable();
 
@@ -319,7 +459,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
                 i.Month.ToString().Contains(q));
         }
 
-        filtered = _sortColumn switch
+        return _sortColumn switch
         {
             "Concept" => _sortAscending ? filtered.OrderBy(i => i.Concept) : filtered.OrderByDescending(i => i.Concept),
             "CategoryName" => _sortAscending ? filtered.OrderBy(i => i.CategoryName) : filtered.OrderByDescending(i => i.CategoryName),
@@ -328,9 +468,12 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
             "Amount" => _sortAscending ? filtered.OrderBy(i => i.Amount) : filtered.OrderByDescending(i => i.Amount),
             _ => filtered.OrderByDescending(i => i.Year).ThenByDescending(i => i.Month)
         };
+    }
 
+    private void ApplyFiltersAndSort()
+    {
         Invoices.Clear();
-        foreach (var inv in filtered)
+        foreach (var inv in GetFilteredAndSorted())
         {
             Invoices.Add(inv);
         }
@@ -356,7 +499,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void StartNewInvoice()
     {
-        _editingInvoice = null;
+        SetEditingInvoice(null);
+        SetFormProperty(_currentPropertyId);
         EditConcept = string.Empty;
         EditCategory = AvailableCategories.FirstOrDefault();
         IsManagingCategory = false;
@@ -368,6 +512,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         EditNotes = null;
         EditFilePath = string.Empty;
         EditFileContent = null;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -375,7 +520,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     {
         if (SelectedInvoice == null) return;
 
-        _editingInvoice = SelectedInvoice;
+        SetEditingInvoice(SelectedInvoice);
+        SetFormProperty(_editingInvoice!.PropertyId);
         EditConcept = _editingInvoice.Concept;
         EditCategory = AvailableCategories.FirstOrDefault(c => c.Id == _editingInvoice.CategoryId);
         IsManagingCategory = false;
@@ -387,27 +533,26 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         EditNotes = _editingInvoice.Notes;
         EditFilePath = _editingInvoice.FilePath ?? string.Empty;
         EditFileContent = _editingInvoice.FileContent;
+        HasSaveError = false;
         IsEditing = true;
     }
 
     private void StartNewCategory()
     {
-        _isEditingExistingCategory = false;
-        OnPropertyChanged(nameof(CategoryOverlayTitle));
+        IsEditingExistingCategory = false;
         NewCategoryName = string.Empty;
         NewCategoryIsChargeable = false;
-        CategoryErrorMessage = string.Empty;
+        ClearCategoryErrors();
         IsManagingCategory = true;
     }
 
     private void StartEditCategory()
     {
         if (EditCategory == null) return;
-        _isEditingExistingCategory = true;
-        OnPropertyChanged(nameof(CategoryOverlayTitle));
+        IsEditingExistingCategory = true;
         NewCategoryName = EditCategory.Name;
         NewCategoryIsChargeable = EditCategory.IsChargeable;
-        CategoryErrorMessage = string.Empty;
+        ClearCategoryErrors();
         IsManagingCategory = true;
     }
 
@@ -415,33 +560,27 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     {
         if (EditCategory == null) return;
 
-        int usageCount = _db.ExpenseInvoices.Count(i => i.CategoryId == EditCategory.Id);
-        if (usageCount > 0)
-        {
-            CategoryErrorMessage = $"No se puede eliminar: hay {usageCount} gastos usando esta categoría. Reasígnalos a otra categoría primero.";
-            return;
-        }
+        ClearCategoryErrors();
+        int categoryId = EditCategory.Id;
+        CategoryUsageCount = _db.ExpenseInvoices.Count(i => i.CategoryId == categoryId);
+        if (HasCategoryInUseError) return;
 
-        var cat = _db.ExpenseCategories.Find(EditCategory.Id);
-        if (cat != null)
-        {
-            _db.ExpenseCategories.Remove(cat);
-            _db.SaveChanges();
+        HasCategoryDeleteError = !_db.TryDelete<ExpenseCategory>(c => c.Id == categoryId);
+        if (HasCategoryDeleteError) return;
 
-            // Resync categories in alphabetical order
-            var sorted = _db.ExpenseCategories.OrderBy(c => c.Name).ToList();
-            AvailableCategories.Clear();
-            foreach (var c in sorted) AvailableCategories.Add(c);
+        // Resync categories in alphabetical order
+        var sorted = _db.ExpenseCategories.OrderBy(c => c.Name).ToList();
+        AvailableCategories.Clear();
+        foreach (var c in sorted) AvailableCategories.Add(c);
 
-            // Also update FilterCategories
-            var prevFilterId = SelectedFilterCategory?.Id ?? 0;
-            FilterCategories.Clear();
-            FilterCategories.Add(new ExpenseCategory { Id = 0, Name = "Todas las categorías" });
-            foreach (var c in sorted) FilterCategories.Add(c);
-            SelectedFilterCategory = FilterCategories.FirstOrDefault(c => c.Id == prevFilterId) ?? FilterCategories.FirstOrDefault();
+        // Also update FilterCategories
+        var prevFilterId = SelectedFilterCategory?.Id ?? 0;
+        FilterCategories.Clear();
+        FilterCategories.Add(new ExpenseCategory { Id = 0, Name = "Todas las categorías" });
+        foreach (var c in sorted) FilterCategories.Add(c);
+        SelectedFilterCategory = FilterCategories.FirstOrDefault(c => c.Id == prevFilterId) ?? FilterCategories.FirstOrDefault();
 
-            EditCategory = AvailableCategories.FirstOrDefault();
-        }
+        EditCategory = AvailableCategories.FirstOrDefault();
 
         IsManagingCategory = false;
     }
@@ -450,16 +589,18 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     {
         if (string.IsNullOrWhiteSpace(NewCategoryName)) return;
 
+        ClearCategoryErrors();
         int selectedId = 0;
 
-        if (_isEditingExistingCategory && EditCategory != null)
+        if (IsEditingExistingCategory && EditCategory != null)
         {
             var cat = _db.ExpenseCategories.Find(EditCategory.Id);
             if (cat != null)
             {
                 cat.Name = NewCategoryName.Trim();
                 cat.IsChargeable = NewCategoryIsChargeable;
-                _db.SaveChanges();
+                HasCategorySaveError = !_db.TrySaveChanges();
+                if (HasCategorySaveError) return;
                 selectedId = cat.Id;
 
                 // Visual refresh: update historical invoices in memory so UI reflects the new name without a full reload
@@ -477,7 +618,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         {
             var newCat = new ExpenseCategory { Name = NewCategoryName.Trim(), IsChargeable = NewCategoryIsChargeable };
             _db.ExpenseCategories.Add(newCat);
-            _db.SaveChanges();
+            HasCategorySaveError = !_db.TrySaveChanges();
+            if (HasCategorySaveError) return;
             selectedId = newCat.Id;
         }
 
@@ -503,6 +645,9 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void SaveInvoice()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (EditAmount < 0 || EditCategory == null || string.IsNullOrWhiteSpace(EditConcept))
             return;
             
@@ -536,7 +681,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
             _editingInvoice.FileContent = EditFileContent;
         }
 
-        _db.SaveChanges();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
 
         // Update FilterYears if a new year was added
         var invoiceYearStr = ((int)EditYear).ToString();
@@ -556,7 +702,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void CancelEdit()
     {
-        _editingInvoice = null;
+        SetEditingInvoice(null);
         EditConcept = string.Empty;
         EditCategory = null;
         IsManagingCategory = false;
@@ -568,6 +714,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         EditNotes = null;
         EditFilePath = string.Empty;
         EditFileContent = null;
+        HasSaveError = false;
         IsEditing = false;
     }
 
@@ -578,39 +725,51 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteInvoice, value);
     }
 
-    private ExpenseInvoice? _invoiceToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _invoiceToDeleteId;
 
     private void DeleteInvoice(object? param)
     {
-        if (param is ExpenseInvoice invoice)
-        {
-            _invoiceToDelete = invoice;
-            IsConfirmingDeleteInvoice = true;
-        }
+        // The button of the form has no parameter: it deletes the open expense, if its property is the loaded one.
+        var invoice = param as ExpenseInvoice ?? (IsFormFromAnotherProperty ? null : _editingInvoice);
+        if (invoice == null) return;
+
+        _invoiceToDeleteId = invoice.Id;
+        HasDeleteError = false;
+        IsConfirmingDeleteInvoice = true;
     }
 
     private void ConfirmDeleteInvoice()
     {
-        if (_invoiceToDelete != null)
+        if (_invoiceToDeleteId is not int id) return;
+
+        HasDeleteError = !_db.TryDelete<ExpenseInvoice>(i => i.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedInvoice?.Id == id)
         {
-            _db.ExpenseInvoices.Remove(_invoiceToDelete);
-            _db.SaveChanges();
-            
-            if (SelectedInvoice?.Id == _invoiceToDelete.Id)
-            {
-                SelectedInvoice = null;
-            }
-            
-            _invoiceToDelete = null;
-            IsConfirmingDeleteInvoice = false;
-            LoadInvoices(_currentPropertyId);
-            CancelEdit();
+            SelectedInvoice = null;
         }
+
+        CancelDeleteInvoice();
+        LoadInvoices(_currentPropertyId);
+        // Deleting another expense keeps the open form and what was written in it.
+        if (_editingInvoice?.Id == id) CancelEdit();
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteInvoice()
     {
-        _invoiceToDelete = null;
+        _invoiceToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteInvoice = false;
     }
 

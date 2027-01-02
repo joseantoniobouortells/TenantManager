@@ -4,7 +4,7 @@
 Proporcionar una explicación determinista y de solo lectura de cómo se calcula una cuota mensual de alquiler para una combinación inequívoca de `(PropertyId, TenantId, Year, Month)`, accesible directamente desde la vista de **Pagos** sin necesidad de LM Studio ni de ningún modelo de lenguaje.
 
 - **Fase actual (P-015):** servicios puros en `TenantManager.Core` (`ChargeExplanationService` y `ChargeExplanationFormatter`) y acceso offline en `MonthlyPaymentListViewModel` / `PaymentsView.axaml`.
-- **Fuera de alcance en esta fase:** integración conversacional con LLM local (fase posterior), MCP, acciones de escritura/edición sobre la base de datos o verificación bancaria.
+- **Fuera de alcance en esta fase:** integración conversacional con LLM local (añadida después; véase `assistant-charge-explanation.gherkin.md`), MCP, acciones de escritura/edición sobre la base de datos o verificación bancaria.
 
 ## 2. Arquitectura en `TenantManager.Core` (Sin Dependencias UI)
 
@@ -36,5 +36,4 @@ Proporcionar una explicación determinista y de solo lectura de cómo se calcula
 - **`PaymentsView.axaml`:** botón *"Explicar"* en tarjetas de pagos pendientes y en filas del historial de pagos, abriendo un panel/diálogo modal de solo lectura con botón opt-in *"Comparar con recálculo actual"* (solo visible para pagos históricos cuando aún no se ha solicitado) y botón *"Cerrar"*.
 
 ## 4. Decisiones Pendientes / Fase Posterior
-- Integración conversacional en `AssistantView` / `SemanticQueryCatalog` con modelo local (fase 2, opcional).
 - Persistencia histórica de líneas por factura en `MonthlyPayments` (requeriría migración de esquema; no solicitada).

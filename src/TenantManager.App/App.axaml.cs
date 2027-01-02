@@ -2,10 +2,17 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using Microsoft.EntityFrameworkCore;
 using TenantManager.App.Data;
+using TenantManager.App.Services;
+using TenantManager.App.ViewModels;
+using TenantManager.App.Views;
+using TenantManager.Core.Services.ExpenseRegistration;
+using TenantManager.Core.Services.PaymentRegistration;
 using TenantManager.Mcp;
 
 namespace TenantManager.App;
@@ -18,11 +25,28 @@ public partial class App : Application
     private readonly CancellationTokenSource _appShutdownCts = new();
     private readonly object _shutdownSync = new();
     private Task? _mcpShutdownTask;
+    private static ExpenseRegistrationCoordinator? _expenseCoordinator;
+    private static PaymentRegistrationCoordinator? _paymentCoordinator;
+    // Expenses and payments share it, so there is only one confirmation window to answer at a time.
+    private readonly ConfirmationSlot _confirmationSlot = new();
 
     /// <summary>
-    /// Shared embedded read-only local MCP server instance managed with the desktop application lifecycle.
+    /// Shared embedded local MCP server instance managed with the desktop application lifecycle.
+    /// It opens the database read-only.
     /// </summary>
     public static LocalMcpHttpServer McpServer { get; } = new();
+
+    /// <summary>Permission and expiry for registering expenses through MCP, as set in Settings.</summary>
+    public static ExpenseRegistrationOptions ExpenseOptions { get; } = new();
+
+    /// <summary>The same for payments, with its own permission.</summary>
+    public static PaymentRegistrationOptions PaymentOptions { get; } = new();
+
+    /// <summary>The only part of the expense coordinator meant for the MCP server; it cannot accept proposals.</summary>
+    public static IExpenseProposalCoordinator? ExpenseProposals => _expenseCoordinator?.Proposals;
+
+    /// <summary>The same for payments.</summary>
+    public static IPaymentProposalCoordinator? PaymentProposals => _paymentCoordinator?.Proposals;
 
     public override void Initialize()
     {
@@ -48,6 +72,8 @@ public partial class App : Application
         TenantManager.App.Services.NativeNotificationService.Initialize();
 
         var settings = SettingsPersistence.LoadSettings();
+        CreateExpenseCoordinator(settings);
+        CreatePaymentCoordinator(settings);
         if (settings.IsMcpEnabled)
         {
             var port = settings.McpPort is > 0 and <= 65535 ? settings.McpPort : LocalMcpHttpServer.DefaultPort;
@@ -56,7 +82,7 @@ public partial class App : Application
                 ? explicitToken.Trim()
                 : McpTokenStore.GetOrCreateToken();
             var startupToken = _appShutdownCts.Token;
-            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, startupToken), startupToken);
+            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, ExpenseProposals, PaymentProposals, startupToken), startupToken);
         }
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) => WaitForMcpShutdownBounded();
@@ -71,8 +97,64 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    private void CreateExpenseCoordinator(AppSettings settings)
+    {
+        ExpenseOptions.IsWriteEnabled = settings.IsMcpExpenseWriteEnabled;
+        ExpenseOptions.ExpiryMinutes = settings.McpExpenseExpiryMinutes;
+
+        var connectionString = DatabasePath.ConnectionString;
+        _expenseCoordinator = new ExpenseRegistrationCoordinator(
+            () => new AppDbContext(connectionString),
+            new ExpenseAuditLog(ExpenseAuditLog.GetDefaultFilePath()),
+            () => ExpenseOptions.IsWriteEnabled,
+            () => ExpenseOptions.ExpiryMinutes,
+            confirmationSlot: _confirmationSlot);
+
+        _ = new ExpenseConfirmationPresenter(
+            _expenseCoordinator,
+            action => Dispatcher.UIThread.Post(action),
+            viewModel => ShowConfirmation(new ExpenseConfirmationWindow(viewModel)),
+            propertyId => (GetMainWindow()?.DataContext as MainViewModel)?.RefreshExpenses(propertyId));
+    }
+
+    private void CreatePaymentCoordinator(AppSettings settings)
+    {
+        PaymentOptions.IsWriteEnabled = settings.IsMcpPaymentWriteEnabled;
+        PaymentOptions.ExpiryMinutes = settings.McpExpenseExpiryMinutes;
+
+        var connectionString = DatabasePath.ConnectionString;
+        _paymentCoordinator = new PaymentRegistrationCoordinator(
+            () => new AppDbContext(connectionString),
+            new PaymentAuditLog(PaymentAuditLog.GetDefaultFilePath()),
+            PaymentOptions,
+            confirmationSlot: _confirmationSlot);
+
+        _ = new PaymentConfirmationPresenter(
+            _paymentCoordinator,
+            action => Dispatcher.UIThread.Post(action),
+            viewModel => ShowConfirmation(new PaymentConfirmationWindow(viewModel)),
+            propertyId => (GetMainWindow()?.DataContext as MainViewModel)?.RefreshPayments(propertyId));
+    }
+
+    private Window? GetMainWindow() => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+
+    private void ShowConfirmation(Window window)
+    {
+        var owner = GetMainWindow() ?? throw new InvalidOperationException("There is no main window.");
+        if (owner.WindowState == WindowState.Minimized)
+            owner.WindowState = WindowState.Normal;
+
+        // Not modal: the user can look at the data, or disable the permission, before answering.
+        window.Show(owner);
+        window.Activate();
+    }
+
     private Task EnsureMcpShutdownStarted()
     {
+        // From here on nothing else can be proposed or registered; a save past its checks ends or is undone.
+        ExpenseOptions.Close();
+        PaymentOptions.Close();
+
         lock (_shutdownSync)
         {
             if (_mcpShutdownTask == null)
@@ -87,7 +169,11 @@ public partial class App : Application
                 }
 
                 // Always execute shutdown on the ThreadPool so it never captures Avalonia's UI SynchronizationContext.
-                _mcpShutdownTask = Task.Run(() => McpServer.ShutdownAsync(McpShutdownTimeout));
+                // DiscardAll may wait longer for a save than the exit does; SQLite undoes a save cut by the exit.
+                _mcpShutdownTask = Task.WhenAll(
+                    Task.Run(() => McpServer.ShutdownAsync(McpShutdownTimeout)),
+                    Task.Run(() => _expenseCoordinator?.DiscardAll()),
+                    Task.Run(() => _paymentCoordinator?.DiscardAll()));
             }
 
             return _mcpShutdownTask;

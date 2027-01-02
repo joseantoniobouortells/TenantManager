@@ -66,6 +66,18 @@ public class AiQueryService
         bool skipPreviousResult = asksChargeExplanation
             || ChargeExplanationRequestResolver.IsFollowUpForAnotherCharge(userMessage, context);
 
+        // The tenants of the property are needed to know whether the question names somebody else
+        var knownTenants = await _dbContext.Tenants.AsNoTracking().Where(t => t.PropertyId == propertyId).ToListAsync();
+        bool isExplanationFollowUp = ChargeExplanationRequestResolver.IsRecognizedFollowUp(userMessage, context, knownTenants);
+        if (isExplanationFollowUp)
+        {
+            skipPreviousResult = true;
+            if (ChargeExplanationRequestResolver.DetectFollowUpLanguage(userMessage) is { } followUpLanguage)
+            {
+                isSpanish = followUpLanguage == "es";
+            }
+        }
+
         _observer?.OnRequestReceived(userMessage);
 
         // ---- Fast path: PreviousResultQuery resolution (no LLM query plan needed) ----
@@ -99,7 +111,9 @@ public class AiQueryService
                 onProgress?.Invoke(AiProcessingStage.WaitingForModel);
                 
                 SemanticRequest? semanticRequest = null;
-                var requestDto = await _aiClient.BuildSemanticRequestAsync(userMessage, context, clock);
+                var requestDto = isExplanationFollowUp
+                    ? null
+                    : await _aiClient.BuildSemanticRequestAsync(userMessage, context, clock);
                 if (requestDto != null)
                 {
                     semanticRequest = SemanticRequestBuilder.Build(requestDto);
@@ -114,7 +128,10 @@ public class AiQueryService
                 }
 
                 // If not resolved by context, we need the full QueryPlan
-                var rawResponse = await _aiClient.BuildQueryPlanAsync(userMessage, context, clock);
+                // A recognized follow-up to an explanation is resolved only with the question and the conversation
+                var rawResponse = isExplanationFollowUp
+                    ? JsonSerializer.Serialize(new SemanticQueryPlan { Language = isSpanish ? "es" : "en", Confidence = 1 })
+                    : await _aiClient.BuildQueryPlanAsync(userMessage, context, clock);
 
                 if (string.IsNullOrWhiteSpace(rawResponse))
                 {
@@ -153,10 +170,10 @@ public class AiQueryService
                 {
                     // Charge explanations use their own canonical plan, built before the generic period and report rules
                     SemanticQueryPlan? explanationPlan = null;
-                    if (ChargeExplanationRequestResolver.IsRequested(userMessage, rawPlan, semanticRequest))
+                    if (isExplanationFollowUp || ChargeExplanationRequestResolver.IsRequested(userMessage, rawPlan, semanticRequest, context))
                     {
                         explanationPlan = ChargeExplanationRequestResolver.BuildPlan(
-                            userMessage, rawPlan, semanticRequest, context, clock?.Invoke() ?? DateTimeOffset.Now, out var periodClarification);
+                            userMessage, rawPlan, semanticRequest, context, knownTenants, clock?.Invoke() ?? DateTimeOffset.Now, out var periodClarification);
                         if (explanationPlan == null)
                         {
                             onProgress?.Invoke(AiProcessingStage.Failed);

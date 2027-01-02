@@ -8,6 +8,8 @@ using Avalonia.Controls;
 using Avalonia.Styling;
 using TenantManager.App.Data;
 using TenantManager.Core.Services.AI;
+using TenantManager.Core.Services.ExpenseRegistration;
+using TenantManager.Core.Services.PaymentRegistration;
 
 namespace TenantManager.App.ViewModels;
 
@@ -44,6 +46,11 @@ public class SettingsViewModel : ViewModelBase
     private string _modelsStatusMessage = "";
     private bool _isMcpEnabled = true;
     private int _mcpPort = 5189;
+    private readonly ExpenseRegistrationOptions _expenseOptions;
+    private readonly PaymentRegistrationOptions _paymentOptions;
+    private bool _isMcpExpenseWriteEnabled;
+    private bool _isMcpPaymentWriteEnabled;
+    private int _mcpExpenseExpiryMinutes;
 
     public ObservableCollection<string> AvailableModels { get; } = new();
 
@@ -103,13 +110,63 @@ public class SettingsViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Permission to register expenses through MCP. It applies at once, also to an open proposal.</summary>
+    public bool IsMcpExpenseWriteEnabled
+    {
+        get => _isMcpExpenseWriteEnabled;
+        set
+        {
+            if (SetProperty(ref _isMcpExpenseWriteEnabled, value))
+            {
+                _expenseOptions.IsWriteEnabled = value;
+                SaveCurrentSettings();
+            }
+        }
+    }
+
+    /// <summary>Permission to register payments through MCP. It applies at once, also to an open proposal.</summary>
+    public bool IsMcpPaymentWriteEnabled
+    {
+        get => _isMcpPaymentWriteEnabled;
+        set
+        {
+            if (SetProperty(ref _isMcpPaymentWriteEnabled, value))
+            {
+                _paymentOptions.IsWriteEnabled = value;
+                SaveCurrentSettings();
+            }
+        }
+    }
+
+    /// <summary>Minutes until a proposal of expenses or payments expires, from 1 to 60. It applies to new proposals.</summary>
+    public decimal McpExpenseExpiryMinutes
+    {
+        get => _mcpExpenseExpiryMinutes;
+        set
+        {
+            var rounded = Math.Round(value, MidpointRounding.AwayFromZero);
+            if (rounded is >= ExpenseRegistrationCoordinator.MinExpiryMinutes and <= ExpenseRegistrationCoordinator.MaxExpiryMinutes &&
+                SetProperty(ref _mcpExpenseExpiryMinutes, (int)rounded))
+            {
+                _expenseOptions.ExpiryMinutes = _mcpExpenseExpiryMinutes;
+                _paymentOptions.ExpiryMinutes = _mcpExpenseExpiryMinutes;
+                SaveCurrentSettings();
+            }
+        }
+    }
+
     public string McpStatusText => App.McpServer.StatusMessage;
     public string McpEndpointUrl => App.McpServer.EndpointUrl;
     public string McpAccessToken => App.McpServer.AccessToken;
     public bool IsMcpRunning => App.McpServer.Status == TenantManager.Mcp.McpServerStatus.Running;
 
-    public SettingsViewModel()
+    /// <param name="expenseOptions">Receives the changes of permission and expiry; by default, those of the application.</param>
+    /// <param name="paymentOptions">The same for payments.</param>
+    public SettingsViewModel(
+        ExpenseRegistrationOptions? expenseOptions = null, PaymentRegistrationOptions? paymentOptions = null)
     {
+        _expenseOptions = expenseOptions ?? App.ExpenseOptions;
+        _paymentOptions = paymentOptions ?? App.PaymentOptions;
         var settings = SettingsPersistence.LoadSettings();
 
         // 1. Initialize Theme
@@ -143,6 +200,9 @@ public class SettingsViewModel : ViewModelBase
         // 4. Initialize Local MCP Settings
         _isMcpEnabled = settings.IsMcpEnabled;
         _mcpPort = settings.McpPort is >= 1024 and <= 65535 ? settings.McpPort : TenantManager.Mcp.LocalMcpHttpServer.DefaultPort;
+        _isMcpExpenseWriteEnabled = settings.IsMcpExpenseWriteEnabled;
+        _isMcpPaymentWriteEnabled = settings.IsMcpPaymentWriteEnabled;
+        _mcpExpenseExpiryMinutes = ExpenseRegistrationOptions.ClampExpiry(settings.McpExpenseExpiryMinutes);
 
         LoadModelsCommand = new RelayCommand(
             _ => { _ = LoadModelsAsync(); },
@@ -187,7 +247,7 @@ public class SettingsViewModel : ViewModelBase
         if (IsMcpEnabled)
         {
             var token = TenantManager.Mcp.McpTokenStore.GetOrCreateToken();
-            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, token);
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, token, App.ExpenseProposals, App.PaymentProposals);
         }
         else
         {
@@ -200,7 +260,7 @@ public class SettingsViewModel : ViewModelBase
         var newToken = TenantManager.Mcp.McpTokenStore.RotateToken();
         if (IsMcpEnabled)
         {
-            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, newToken);
+            await App.McpServer.StartAsync(DatabasePath.FullPath, _mcpPort, newToken, App.ExpenseProposals, App.PaymentProposals);
         }
         else
         {
@@ -267,9 +327,13 @@ public class SettingsViewModel : ViewModelBase
             {
                 ApplyLanguage(value.Code);
                 SaveCurrentSettings();
+                LanguageChanged?.Invoke();
             }
         }
     }
+
+    /// <summary>Raised when the texts of the new language are already available.</summary>
+    public event Action? LanguageChanged;
 
     public bool IsAiEnabled
     {
@@ -362,7 +426,10 @@ public class SettingsViewModel : ViewModelBase
             AiEndpoint = this.AiEndpoint,
             AiModelName = this.AiModelName,
             IsMcpEnabled = this.IsMcpEnabled,
-            McpPort = this._mcpPort
+            McpPort = this._mcpPort,
+            IsMcpExpenseWriteEnabled = this.IsMcpExpenseWriteEnabled,
+            IsMcpPaymentWriteEnabled = this.IsMcpPaymentWriteEnabled,
+            McpExpenseExpiryMinutes = this._mcpExpenseExpiryMinutes
         };
         SettingsPersistence.SaveSettings(settings);
     }

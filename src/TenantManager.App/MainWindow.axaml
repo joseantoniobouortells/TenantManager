@@ -142,7 +142,7 @@
             </TabItem>
 
             <!-- PAYMENTS -->
-            <TabItem Header="{DynamicResource PaymentsTab}">
+            <TabItem x:Name="PaymentsTabItem" Header="{DynamicResource PaymentsTab}">
                 <views:PaymentsView />
             </TabItem>
 

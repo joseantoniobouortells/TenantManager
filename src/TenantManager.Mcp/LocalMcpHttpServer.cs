@@ -17,6 +17,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
+using TenantManager.Core.Services.ExpenseRegistration;
+using TenantManager.Core.Services.PaymentRegistration;
 
 namespace TenantManager.Mcp;
 
@@ -67,10 +69,17 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             .TrimEnd('=');
     }
 
+    /// <param name="expenseProposals">
+    /// Coordinator of the application that owns the writable database. Without it, the expense registration tools
+    /// return write_unavailable. It must be passed again on every start.
+    /// </param>
+    /// <param name="paymentProposals">The same for the payment registration tools.</param>
     public async Task<bool> StartAsync(
         string databasePath,
         int port = DefaultPort,
         string? explicitAccessToken = null,
+        IExpenseProposalCoordinator? expenseProposals = null,
+        IPaymentProposalCoordinator? paymentProposals = null,
         CancellationToken cancellationToken = default)
     {
         if (_isShuttingDown || cancellationToken.IsCancellationRequested)
@@ -164,6 +173,10 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
             });
 
             builder.Services.AddSingleton(dbFactory);
+            if (expenseProposals != null)
+                builder.Services.AddSingleton(expenseProposals);
+            if (paymentProposals != null)
+                builder.Services.AddSingleton(paymentProposals);
             builder.Services
                 .AddMcpServer(options =>
                 {
@@ -271,7 +284,7 @@ public sealed class LocalMcpHttpServer : IAsyncDisposable
                 McpServerStatus.Running,
                 actualPort,
                 token,
-                $"Running (read-only) on http://127.0.0.1:{actualPort}{McpPath}");
+                $"Running on http://127.0.0.1:{actualPort}{McpPath}");
             return true;
         }
         finally

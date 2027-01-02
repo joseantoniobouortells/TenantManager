@@ -17,6 +17,7 @@ Feature: Upcoming contract endings on the Dashboard
 
   Scenario: The tenant already has a later contract for the same unit
     Given another contract for the same tenant and unit starts by the day after the end date
+    And it ends later or has no end date
     Then the ending contract is not listed
 
   Scenario: Contracts that are not relevant

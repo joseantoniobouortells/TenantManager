@@ -13,7 +13,7 @@ using Xunit;
 
 namespace TenantManager.Tests;
 
-[Collection("SequentialAiTests")]
+[Collection("SettingsFile")]
 public class SemanticQueryPlannerDateContextTests
 {
     private class DynamicMockHttpMessageHandler : HttpMessageHandler

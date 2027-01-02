@@ -120,6 +120,15 @@
                             </Grid>
                         </Grid>
 
+                        <ToggleSwitch Content="{DynamicResource McpExpenseWriteLabel}" IsChecked="{Binding Settings.IsMcpExpenseWriteEnabled, Mode=TwoWay}" Margin="0 4 0 0" />
+                        <TextBlock Text="{DynamicResource McpExpenseWriteDesc}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        <ToggleSwitch Content="{DynamicResource McpPaymentWriteLabel}" IsChecked="{Binding Settings.IsMcpPaymentWriteEnabled, Mode=TwoWay}" Margin="0 4 0 0" />
+                        <TextBlock Text="{DynamicResource McpPaymentWriteDesc}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{DynamicResource McpExpenseExpiryLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" VerticalAlignment="Center" />
+                            <NumericUpDown Value="{Binding Settings.McpExpenseExpiryMinutes, Mode=TwoWay}" Minimum="1" Maximum="60" Increment="1" ClipValueToMinMax="True" FormatString="0" Width="130" />
+                        </StackPanel>
+
                         <TextBlock Text="{DynamicResource McpPrivacyNotice}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0 4 0 0" />
                     </StackPanel>
                 </Border>

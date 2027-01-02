@@ -4,10 +4,10 @@
 Local-first desktop app for property owners to manage rooms, tenants, rental contracts (including storing PDF file contents in the database), and monthly payments.
 - **Stack:** .NET 10 (C#), Avalonia v12.0.4, SQLite (SQLitePCLRaw 3.50.3 / EF Core Sqlite 10.0.x), xUnit.
 - **Strictly Out of Scope:** Cloud sync, HTTP API/backend, auth/login, CRM, digital signatures, Unit of Work, generic repositories, entity navigation properties.
-- **Agent Memory:** Before any task, search `docs/memory.md` for the entries related to it (see rule 1). You MUST update this document every time a new feature is implemented, a significant refactor is done, or a key decision is made.
+- **Technical memory:** `docs/memory.md` describes how the code works today, by topic. Read the relevant parts before any task (rule 1) and keep them true after a change (rule 15).
 
 ## Architecture & Data Rules
-1. **Mandatory memory context:** At the beginning of any task, search `docs/memory.md` by feature, class, issue, or topic and read the matching entries in full, plus the "Deuda Técnica y Gotchas" section. Do not load the whole file by default; widen the search when evidence is missing or contradictory. Do not assume context without checking it. Agents of the team in `.claude/agents/` use the excerpts supplied in their assignment and search only for what is missing.
+1. **Mandatory memory context:** At the beginning of any task, read "Avisos generales" and the sections of `docs/memory.md` about your topic. Search by class or feature if the section is not obvious, and widen the search when evidence is missing or contradictory. Do not assume context without checking it. Agents of the team in `.claude/agents/` use the excerpts supplied in their assignment and search only for what is missing.
 2. **DB Context:** Use `AppDbContext` directly per ViewModel (no DI container). 
 3. **Schema updates:** Use EF Core Migrations. Generate new migrations when entities change and apply them automatically on startup using `db.Database.Migrate()`.
 4. **UI:** Preserve ViewModel-per-tab pattern in `MainWindow.axaml`. Default to `x:CompileBindings="False"`.
@@ -34,4 +34,4 @@ git ls-files | grep -E '(/bin/|/obj/|\.(db|db-shm|db-wal|sqlite|sqlite3)$)' || t
 13. **AI query planning in Core:** AI query planning logic, QueryPlan models, the semantic query catalog, query validators, query executors, domain semantic resolvers, and answer formatters must all reside in `TenantManager.Core` with no Avalonia dependency.
 
 14. Agent must never create commits without user request
-15. **Mandatory memory update:** The agent is strictly obligated to always update `docs/memory.md` immediately after completing any new feature, significant refactor, or making key architectural decisions. This update is mandatory and must not be skipped under any circumstance.
+15. **Mandatory memory update:** When a change affects something `docs/memory.md` says, or adds a rule or pitfall that the code does not make obvious, update the matching section in the same change. Correct or replace the existing text. Do not add dated entries, file lists or test results: that history belongs in the commit message, and requirements belong in `docs/specs/`.

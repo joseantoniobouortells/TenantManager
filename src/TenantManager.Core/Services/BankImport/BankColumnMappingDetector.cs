@@ -337,7 +337,7 @@ public static class BankColumnMappingDetector
         return BankColumnRole.Unknown;
     }
 
-    private static BankColumnMapping BuildHeuristicMapping(
+    internal static BankColumnMapping BuildHeuristicMapping(
         IReadOnlyList<BankDetectedColumn> columns,
         List<string> reviewReasons)
     {

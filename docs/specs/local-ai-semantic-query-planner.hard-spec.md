@@ -343,7 +343,7 @@ The validator must always inject the active property scope. The plan must never 
 These definitions align with existing application and domain behavior. Do not implement them inconsistently.
 
 ### Active Contract
-A `RentalContract` where `StartDate <= now` and `EffectiveEndDate >= now`. Effective end date is computed by the resolver.
+A `RentalContract` whose periods include today by calendar day, with the first and last days included (`ContractActivityRule`). An extension that ends before the contract does not mean early termination: the contract stays active until its latest end date.
 
 ### Effective Contract End Date
 1. Load all `RentalContractExtension` records for the contract where `EndDate IS NOT NULL`.

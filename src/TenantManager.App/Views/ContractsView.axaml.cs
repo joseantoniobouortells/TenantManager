@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using System.IO;
 using TenantManager.App.ViewModels;
 
@@ -11,6 +12,19 @@ namespace TenantManager.App.Views
         public ContractsView()
         {
             InitializeComponent();
+        }
+
+        // The view model can reject a choice. The list may ignore a correction made while its selection is
+        // changing, so it is compared again afterwards.
+        private void ContractsList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+        {
+            if (sender is not ListBox list) return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (DataContext is MainViewModel vm && !ReferenceEquals(list.SelectedItem, vm.ContractList.SelectedItem))
+                    list.SelectedItem = vm.ContractList.SelectedItem;
+            });
         }
 
         private async void BrowseFile_Click(object? sender, RoutedEventArgs e)

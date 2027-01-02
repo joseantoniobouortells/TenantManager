@@ -10,7 +10,7 @@ using Xunit;
 
 namespace TenantManager.Tests;
 
-[Collection("SequentialAiTests")]
+[Collection("SettingsFile")]
 public class SemanticTenantProjectionsTests
 {
     private static AppDbContext GetMemoryDbContext()

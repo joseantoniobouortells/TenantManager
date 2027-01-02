@@ -11,6 +11,10 @@ Feature: Export visible lists to CSV
     Then the file contains only the visible rows, in the same order
     And headers use the language of the application
 
+  Scenario: Pending charges in Payments
+    Then only saved payments are exported
+    And calculated pending charges are not included
+
   Scenario: Format for spreadsheets
     Then the file is UTF-8 with a byte order mark
     And the delimiter is a semicolon with a decimal comma in Spanish

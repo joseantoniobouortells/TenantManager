@@ -62,7 +62,7 @@ internal static class LlmJson
 // ---------------------------------------------------------------------------
 // AiQueryService Tests
 // ---------------------------------------------------------------------------
-[Collection("SequentialAiTests")]
+[Collection("SettingsFile")]
 public class AiQueryServiceTests
 {
     private static AppDbContext GetMemoryDbContext()

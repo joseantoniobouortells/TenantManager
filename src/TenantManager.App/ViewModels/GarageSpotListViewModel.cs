@@ -17,6 +17,7 @@ public class GarageSpotListViewModel : ViewModelBase
     private string? _editNotes;
     private bool _isEditing;
     private int _currentPropertyId;
+    private int _formPropertyId;
 
     public GarageSpotListViewModel()
     {
@@ -54,8 +55,12 @@ public class GarageSpotListViewModel : ViewModelBase
             if (SetProperty(ref _selectedGarageSpot, value))
             {
                 OnPropertyChanged(nameof(HasSelectedGarageSpot));
-                IsConfirmingDeleteGarageSpot = false;
-                if (_selectedGarageSpot != null) EditGarageSpot();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedGarageSpot != null)
+                {
+                    CancelDeleteGarageSpot();
+                    EditGarageSpot();
+                }
             }
         }
     }
@@ -83,12 +88,41 @@ public class GarageSpotListViewModel : ViewModelBase
     public bool IsEditing
     {
         get => _isEditing;
-        set => SetProperty(ref _isEditing, value);
+        set
+        {
+            if (SetProperty(ref _isEditing, value))
+                OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+        }
+    }
+
+    /// <summary>True when the open form belongs to a property other than the loaded one, so it cannot be saved.</summary>
+    public bool IsFormFromAnotherProperty => IsEditing && _formPropertyId != _currentPropertyId;
+
+    private void SetFormProperty(int propertyId)
+    {
+        _formPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
+    }
+
+    private bool _hasSaveError;
+    /// <summary>True when the last save failed, either of the form or of the active switch of a row.</summary>
+    public bool HasSaveError
+    {
+        get => _hasSaveError;
+        private set => SetProperty(ref _hasSaveError, value);
     }
 
     public void LoadGarageSpots(int propertyId)
     {
+        if (propertyId != _currentPropertyId)
+        {
+            CancelDeleteGarageSpot();
+            // It may come from a row of the previous property, even with a form open.
+            HasSaveError = false;
+        }
+
         _currentPropertyId = propertyId;
+        OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
 
         _db.ChangeTracker.Clear();
@@ -97,14 +131,21 @@ public class GarageSpotListViewModel : ViewModelBase
         {
             GarageSpots.Add(spot);
         }
+
+        // An open form must save over the reloaded record: the previous one is no longer tracked.
+        // If it is not in the list, the old one is kept so that saving does not create another garage spot.
+        if (_editingGarageSpot != null)
+            _editingGarageSpot = GarageSpots.FirstOrDefault(s => s.Id == _editingGarageSpot.Id) ?? _editingGarageSpot;
     }
 
     private void StartNewGarageSpot()
     {
         _editingGarageSpot = null;
+        SetFormProperty(_currentPropertyId);
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = true;
     }
 
@@ -114,14 +155,19 @@ public class GarageSpotListViewModel : ViewModelBase
             return;
 
         _editingGarageSpot = SelectedGarageSpot;
+        SetFormProperty(_editingGarageSpot.PropertyId);
         EditName = _editingGarageSpot.Name;
         EditBaseRent = _editingGarageSpot.BaseRent;
         EditNotes = _editingGarageSpot.Notes;
+        HasSaveError = false;
         IsEditing = true;
     }
 
     private void SaveGarageSpot()
     {
+        // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
+        if (_formPropertyId != _currentPropertyId) return;
+
         if (string.IsNullOrWhiteSpace(EditName))
             return;
 
@@ -144,7 +190,9 @@ public class GarageSpotListViewModel : ViewModelBase
             _editingGarageSpot.Notes = EditNotes?.Trim();
         }
 
-        _db.SaveChanges();
+        HasSaveError = !_db.TrySaveChanges();
+        if (HasSaveError) return;
+
         LoadGarageSpots(_currentPropertyId);
         CancelEdit();
     }
@@ -155,6 +203,7 @@ public class GarageSpotListViewModel : ViewModelBase
         EditName = string.Empty;
         EditBaseRent = 0;
         EditNotes = null;
+        HasSaveError = false;
         IsEditing = false;
     }
 
@@ -163,7 +212,8 @@ public class GarageSpotListViewModel : ViewModelBase
         if (parameter is GarageSpot spot)
         {
             spot.IsActive = !spot.IsActive;
-            _db.SaveChanges();
+            HasSaveError = !_db.TrySaveChanges();
+            // Also after a failure: the switch of the row has already moved and must show the stored value.
             LoadGarageSpots(_currentPropertyId);
         }
     }
@@ -175,38 +225,48 @@ public class GarageSpotListViewModel : ViewModelBase
         set => SetProperty(ref _isConfirmingDeleteGarageSpot, value);
     }
 
-    private GarageSpot? _garageSpotToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifier and not the record, which is no longer tracked after a reload.
+    private int? _garageSpotToDeleteId;
 
     private void DeleteGarageSpot(object? param)
     {
         if (param is GarageSpot spot)
         {
-            _garageSpotToDelete = spot;
+            _garageSpotToDeleteId = spot.Id;
+            HasDeleteError = false;
             IsConfirmingDeleteGarageSpot = true;
         }
     }
 
     private void ConfirmDeleteGarageSpot()
     {
-        if (_garageSpotToDelete != null)
+        if (_garageSpotToDeleteId is not int id) return;
+
+        HasDeleteError = !_db.TryDelete<GarageSpot>(s => s.Id == id);
+        if (HasDeleteError) return;
+
+        if (SelectedGarageSpot?.Id == id)
         {
-            _db.GarageSpots.Remove(_garageSpotToDelete);
-            _db.SaveChanges();
-            
-            if (SelectedGarageSpot?.Id == _garageSpotToDelete.Id)
-            {
-                SelectedGarageSpot = null;
-            }
-            
-            _garageSpotToDelete = null;
-            IsConfirmingDeleteGarageSpot = false;
-            LoadGarageSpots(_currentPropertyId);
+            SelectedGarageSpot = null;
         }
+
+        CancelDeleteGarageSpot();
+        LoadGarageSpots(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeleteGarageSpot()
     {
-        _garageSpotToDelete = null;
+        _garageSpotToDeleteId = null;
+        HasDeleteError = false;
         IsConfirmingDeleteGarageSpot = false;
     }
 }
