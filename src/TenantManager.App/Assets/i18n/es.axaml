@@ -218,6 +218,7 @@
     <system:String x:Key="EditPaymentTitle">Editar Pago</system:String>
     <system:String x:Key="SavePaymentButton">Guardar Pago</system:String>
     <system:String x:Key="FormFromAnotherPropertyNotice">Este formulario se abrió en otra vivienda. Vuelve a ella para guardar.</system:String>
+    <system:String x:Key="OpenExtensionNotice">Hay una prórroga abierta. Guárdala o cancélala antes de guardar o cancelar el contrato.</system:String>
     <system:String x:Key="EditedPaymentChangedNotice">Este pago ha cambiado después de abrirlo, por ejemplo al registrar un cobro, y no se puede guardar. Cancela y vuelve a abrirlo para ver los datos nuevos.</system:String>
     <system:String x:Key="PaymentSaveFailedNotice">No se ha podido guardar el pago. Inténtalo de nuevo.</system:String>
     <system:String x:Key="SaveFailedNotice">No se han podido guardar los cambios. Inténtalo de nuevo.</system:String>

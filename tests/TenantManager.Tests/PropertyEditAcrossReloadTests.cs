@@ -192,6 +192,87 @@ public class PropertyEditAcrossReloadTests : IDisposable
         Assert.False(_vm.IsEditing);
     }
 
+    // P-060, regla 4: activar, desactivar o borrar otra vivienda con el formulario abierto.
+    private void ActOnOther(string action)
+    {
+        var other = _vm.Properties.Single(p => p.Id == _otherId);
+        if (action == "delete")
+        {
+            _vm.DeletePropertyCommand.Execute(other);
+            _vm.ConfirmDeletePropertyCommand.Execute(null);
+            return;
+        }
+
+        _vm.TogglePropertyActiveCommand.Execute(other);
+        if (action == "reactivate")
+            _vm.TogglePropertyActiveCommand.Execute(_vm.Properties.Single(p => p.Id == _otherId));
+    }
+
+    [Theory]
+    [InlineData("deactivate", false)]
+    [InlineData("deactivate", true)]
+    [InlineData("reactivate", false)]
+    [InlineData("reactivate", true)]
+    [InlineData("delete", false)]
+    [InlineData("delete", true)]
+    public void ActingOnAnotherPropertyKeepsTheEditForm(string action, bool clear)
+    {
+        Controls(clear);
+        StartEditing();
+        Type();
+
+        ActOnOther(action);
+
+        AssertForm();
+        var before = Stored();
+        Save();
+        AssertOnlyEdited(before);
+        Assert.False(_vm.IsEditing);
+        if (clear) Assert.Null(_vm.SelectedProperty);
+    }
+
+    [Theory]
+    [InlineData("deactivate", false)]
+    [InlineData("deactivate", true)]
+    [InlineData("delete", false)]
+    [InlineData("delete", true)]
+    public void ActingOnAnotherPropertyKeepsTheNewForm(string action, bool clear)
+    {
+        Controls(clear);
+        _vm.NewPropertyCommand.Execute(null);
+        Type();
+
+        ActOnOther(action);
+
+        AssertForm();
+        var before = Stored();
+        Save();
+        var after = Stored();
+        Assert.Equal(before.Count + 1, after.Count);
+        Assert.Equal(before, after.Take(before.Count));
+        Assert.Equal(Typed(int.Parse(after[^1].Split('|')[0])), after[^1]);
+        Assert.False(_vm.IsEditing);
+        if (clear) Assert.Null(_vm.SelectedProperty);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeletingTheEditedPropertyClosesTheForm(bool clear)
+    {
+        Controls(clear);
+        StartEditing();
+        Type();
+
+        _vm.DeletePropertyCommand.Execute(_vm.Properties.Single(p => p.Id == _id));
+        _vm.ConfirmDeletePropertyCommand.Execute(null);
+        Save();
+
+        Assert.False(_vm.IsEditing);
+        Assert.Null(_vm.SelectedProperty);
+        Assert.StartsWith($"{_otherId}|", Assert.Single(Stored()));
+    }
+
     [Fact]
     public void CancelWritesNothing()
     {

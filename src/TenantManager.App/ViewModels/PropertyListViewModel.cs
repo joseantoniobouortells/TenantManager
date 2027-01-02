@@ -121,10 +121,17 @@ public class PropertyListViewModel : ViewModelBase
             Properties.Add(property);
         }
 
-        // A failed active switch reloads the list with the form open, which must save over the reloaded record.
-        // If it is not in the list, the old one is kept so that saving does not create another property.
+        // The active switch and the deletion of a row reload the list with the form open, which must save over the
+        // reloaded record. If it is not in the list, the old one is kept so that saving does not create another property.
         if (_editingProperty != null)
-            _editingProperty = Properties.FirstOrDefault(p => p.Id == _editingProperty.Id) ?? _editingProperty;
+        {
+            var reloaded = Properties.FirstOrDefault(p => p.Id == _editingProperty.Id);
+            _editingProperty = reloaded ?? _editingProperty;
+
+            // The property setter would open the form again and discard what was written.
+            _selectedProperty = reloaded;
+            OnPropertyChanged(nameof(SelectedProperty));
+        }
     }
 
     private void StartNewProperty()
@@ -184,8 +191,9 @@ public class PropertyListViewModel : ViewModelBase
         HasSaveError = !_db.TrySaveChanges();
         if (HasSaveError) return;
 
-        LoadProperties();
+        // Before reloading, which selects again the property of an open form.
         CancelEdit();
+        LoadProperties();
         _onPropertiesChanged();
     }
 
@@ -211,7 +219,6 @@ public class PropertyListViewModel : ViewModelBase
             LoadProperties();
             if (HasSaveError) return;
 
-            CancelEdit();
             _onPropertiesChanged();
         }
     }
@@ -267,9 +274,10 @@ public class PropertyListViewModel : ViewModelBase
             SelectedProperty = null;
         }
 
+        HasSaveError = false;
+        if (_editingProperty?.Id == id) CancelEdit();
         CancelDeleteProperty();
         LoadProperties();
-        CancelEdit();
         _onPropertiesChanged();
     }
 

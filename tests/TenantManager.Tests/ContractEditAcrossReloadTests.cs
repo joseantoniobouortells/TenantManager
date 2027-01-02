@@ -585,7 +585,12 @@ public class ContractEditAcrossReloadTests : IDisposable
             if (extension) TypeExtension(); else Type();
         }
         void SaveForm() { if (extension) SaveExtension(); else Save(); }
-        void CancelForm() => _vm.CancelEditCommand.Execute(null);
+        // P-060: el contrato no se cancela con la prórroga abierta, así que antes se cancela ella.
+        void CancelForm()
+        {
+            if (_vm.IsEditingExtension) _vm.CancelExtensionCommand.Execute(null);
+            _vm.CancelEditCommand.Execute(null);
+        }
 
         Open();
         Assert.False(notice());

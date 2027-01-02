@@ -338,8 +338,19 @@ public class ContractListViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _isEditingExtension, value))
+            {
                 OnPropertyChanged(nameof(IsExtensionPanelVisible));
+                if (!value) HasOpenExtensionNotice = false;
+            }
         }
+    }
+
+    private bool _hasOpenExtensionNotice;
+    /// <summary>True when the contract was not saved or closed because its extension form is open.</summary>
+    public bool HasOpenExtensionNotice
+    {
+        get => _hasOpenExtensionNotice;
+        private set => SetProperty(ref _hasOpenExtensionNotice, value);
     }
 
     private DateTimeOffset _extensionEditStartDate = DateTimeOffset.Now;
@@ -648,21 +659,25 @@ public class ContractListViewModel : ViewModelBase
         }
     }
 
+    /// <summary>The room of the edited contract is in the list even if it is no longer active.</summary>
     /// <param name="chosenId">Room chosen in the open form, which stays in the list even if it is no longer active.</param>
     private void LoadAvailableRooms(int propertyId, int? chosenId = null)
     {
+        var contractRoomId = _editingContract?.RoomId;
         AvailableRooms.Clear();
-        foreach (var room in _db.Rooms.Where(r => (r.IsActive || r.Id == chosenId) && r.PropertyId == propertyId).OrderBy(r => r.Name))
+        foreach (var room in _db.Rooms.Where(r => (r.IsActive || r.Id == chosenId || r.Id == contractRoomId) && r.PropertyId == propertyId).OrderBy(r => r.Name))
         {
             AvailableRooms.Add(room);
         }
     }
 
+    /// <summary>The spot of the edited contract is in the list even if it is no longer active.</summary>
     /// <param name="chosenId">Spot chosen in the open form, which stays in the list even if it is no longer active.</param>
     private void LoadAvailableGarageSpots(int propertyId, int? chosenId = null)
     {
+        var contractSpotId = _editingContract?.GarageSpotId;
         AvailableGarageSpots.Clear();
-        foreach (var spot in _db.GarageSpots.Where(s => (s.IsActive || s.Id == chosenId) && s.PropertyId == propertyId).OrderBy(s => s.Name))
+        foreach (var spot in _db.GarageSpots.Where(s => (s.IsActive || s.Id == chosenId || s.Id == contractSpotId) && s.PropertyId == propertyId).OrderBy(s => s.Name))
         {
             AvailableGarageSpots.Add(spot);
         }
@@ -694,6 +709,7 @@ public class ContractListViewModel : ViewModelBase
         EditEndDate = null;
         EditMonthlyRent = 0;
         EditDepositAmount = 0;
+        EditPaymentDay = 1;
         EditExpensePaymentType = ExpensePaymentType.Variable;
         EditFixedExpenseAmount = 0;
         var roomCount = AvailableRooms.Count;
@@ -759,6 +775,7 @@ public class ContractListViewModel : ViewModelBase
     {
         // The form belongs to the property where it was opened: with another one loaded it stays open, unsaved.
         if (_formPropertyId != _currentPropertyId) return;
+        if (IsBlockedByOpenExtension()) return;
 
         if (EditSelectedTenant == null || EditEndDate == null)
             return;
@@ -853,10 +870,25 @@ public class ContractListViewModel : ViewModelBase
         if (HasSaveError) return;
 
         LoadContracts(_currentPropertyId);
-        CancelEdit();
+        CloseForm();
     }
 
     private void CancelEdit()
+    {
+        if (IsBlockedByOpenExtension()) return;
+
+        CloseForm();
+    }
+
+    /// <summary>Closing the contract would discard what was written in its extension form, so it asks to finish it first.</summary>
+    private bool IsBlockedByOpenExtension()
+    {
+        HasOpenExtensionNotice = IsEditingExtension;
+        return IsEditingExtension;
+    }
+
+    /// <summary>Closes the contract form together with its extension form.</summary>
+    private void CloseForm()
     {
         _editingContract = null;
         EditSelectedTenant = null;
@@ -933,12 +965,15 @@ public class ContractListViewModel : ViewModelBase
 
     private void DeleteContract(object? param)
     {
-        if (param is ContractDisplayItem item)
-        {
-            _contractToDeleteId = item.Contract.Id;
-            HasDeleteError = false;
-            IsConfirmingDeleteContract = true;
-        }
+        // The button of the form has no parameter: it deletes the open contract, if its property is the loaded one.
+        var contract = param is ContractDisplayItem item ? item.Contract
+            : IsFormFromAnotherProperty ? null
+            : _editingContract;
+        if (contract == null) return;
+
+        _contractToDeleteId = contract.Id;
+        HasDeleteError = false;
+        IsConfirmingDeleteContract = true;
     }
 
     private void ConfirmDeleteContract()
@@ -948,12 +983,8 @@ public class ContractListViewModel : ViewModelBase
         HasDeleteError = !_db.TryDelete<RentalContract>(c => c.Id == id);
         if (HasDeleteError) return;
 
-        if (SelectedItem?.Contract?.Id == id)
-        {
-            SelectedItem = null;
-            CancelDeleteExtension();
-            CancelExtension();
-        }
+        // Its extension form is closed too, because an extension cannot be saved without its contract.
+        if (_editingContract?.Id == id) CloseForm();
 
         CancelDeleteContract();
         LoadContracts(_currentPropertyId);

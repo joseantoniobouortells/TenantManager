@@ -18,7 +18,8 @@ public partial class MainWindow : Window
                 var tabControl = this.FindControl<TabControl>("MainTabControl");
                 if (tabControl != null)
                 {
-                    tabControl.SelectedIndex = 5; // Payments tab index
+                    // By name and not by index, which changes when a tab is added.
+                    tabControl.SelectedItem = this.FindControl<TabItem>("PaymentsTabItem");
                 }
                 
                 // Bring the window to the foreground
