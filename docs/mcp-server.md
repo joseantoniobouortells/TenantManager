@@ -30,6 +30,20 @@ TENANTMANAGER_DB_PATH=/tmp/tm_mcp_fictitious.db dotnet run --project src/TenantM
 ```
 Check **Settings → Local MCP Server** to verify status `Running on http://127.0.0.1:5189/mcp`.
 
+### Installed Application — Direct Connection by URL
+With the installed application, connect the client directly to `http://127.0.0.1:5189/mcp` (Streamable HTTP). It does not need the source code or .NET. The client must send the pairing token shown in **Settings → Local MCP Server** as `Authorization: Bearer <token>`. The token is a secret: do not paste it in a conversation.
+
+**ChatGPT desktop and Codex on macOS.** Both share their configuration, and read the token from `~/.codex/.env`. Run these two commands once, and then quit and reopen ChatGPT:
+```bash
+(umask 077; printf 'TENANTMANAGER_MCP_TOKEN=%s\n' "$(cat "$HOME/Library/Application Support/TenantManager/mcp-token")" >> ~/.codex/.env)
+```
+```bash
+codex mcp add tenantmanager --url http://127.0.0.1:5189/mcp --bearer-token-env-var TENANTMANAGER_MCP_TOKEN
+```
+After **Rotate Token**, replace that line in `~/.codex/.env`. The ChatGPT website cannot connect, because the server only accepts connections from your computer.
+
+The next step is an alternative for those who have the source code.
+
 ### Step 2 — One-Time Client Configuration (App-Dependent `--bridge`, Recommended for All Clients)
 `TenantManager.Mcp --bridge` is a thin client-only `stdio`-to-HTTP relay that **never** opens SQLite and **never** starts a server. It reads the `0600` pairing token automatically and forwards requests to `http://127.0.0.1:5189/mcp`. If `TenantManager.App` is closed, it returns an explicit error and accesses zero data.
 
