@@ -108,10 +108,50 @@ public class PaymentConfirmationSettingsTests : IDisposable
         }
     }
 
-    // ---- No MCP tool for payments ----
+    // ---- P-059: texts and wiring of the MCP server ----
+
+    private static string SourceDir([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "src"));
+
+    [Theory]
+    [InlineData("es")]
+    [InlineData("en")]
+    public void The_payment_texts_no_longer_say_that_it_is_not_available(string language)
+    {
+        var texts = System.Xml.Linq.XDocument
+            .Load(Path.Combine(SourceDir(), "TenantManager.App", "Assets", "i18n", language + ".axaml"))
+            .Root!.Elements()
+            .Where(e => e.Attributes().Any(a => a.Name.LocalName == "Key"))
+            .ToDictionary(e => e.Attributes().First(a => a.Name.LocalName == "Key").Value, e => e.Value);
+
+        foreach (var key in new[] { "McpPaymentWriteLabel", "McpPaymentWriteDesc", "McpSettingsDesc" })
+            Assert.DoesNotMatch("(?i)(no disponible|todavía|por ahora|not available|\\byet\\b|for now)", texts[key]);
+        Assert.Matches(language == "es" ? "cobros" : "payments", texts["McpSettingsDesc"]);
+        Assert.Matches(language == "es" ? "independiente del de gastos" : "independent of the one for expenses",
+            texts["McpPaymentWriteDesc"]);
+    }
+
+    // The parameter is optional, so leaving it out compiles: every start of the application is checked in the code.
+    [Fact]
+    public void Every_start_of_the_application_server_passes_the_payments_next_to_the_expenses()
+    {
+        var calls = Directory
+            .EnumerateFiles(Path.Combine(SourceDir(), "TenantManager.App"), "*.cs", SearchOption.AllDirectories)
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"McpServer\.StartAsync\([^;]*;"))
+            .Select(m => m.Value)
+            .ToList();
+
+        Assert.Equal(3, calls.Count);
+        Assert.All(calls, c => Assert.Matches(@"ExpenseProposals,\s*(App\.)?PaymentProposals\b", c));
+
+        var server = File.ReadAllText(Path.Combine(SourceDir(), "TenantManager.Mcp", "LocalMcpHttpServer.cs"));
+        Assert.Contains("builder.Services.AddSingleton(paymentProposals);", server);
+    }
+
+    // ---- The MCP assembly can propose payments, never accept them ----
 
     [Fact]
-    public void The_MCP_assembly_announces_the_same_tools_and_knows_nothing_of_payment_registration()
+    public void The_MCP_assembly_announces_the_tools_and_only_knows_the_coordinators_that_cannot_accept()
     {
         const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
                                  BindingFlags.Static | BindingFlags.DeclaredOnly;
@@ -123,10 +163,10 @@ public class PaymentConfirmationSettingsTests : IDisposable
 
         Assert.Equal(new[]
         {
-            "explain_charge", "get_expense_registration_status", "list_bank_column_mappings",
-            "list_expense_categories", "list_expenses", "list_properties", "list_tenants",
-            "preview_bank_statement_import", "propose_single_expense", "propose_statement_expenses",
-            "request_expense_registration", "save_bank_column_mapping"
+            "explain_charge", "get_expense_registration_status", "get_payment_registration_status",
+            "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants",
+            "preview_bank_statement_import", "propose_payment", "propose_single_expense", "propose_statement_expenses",
+            "request_expense_registration", "request_payment_registration", "save_bank_column_mapping"
         }, tools);
 
         var used = types.SelectMany(t =>
@@ -136,6 +176,11 @@ public class PaymentConfirmationSettingsTests : IDisposable
                     .Append(m.ReturnType)
                     .Concat(m.GetMethodBody()?.LocalVariables.Select(v => v.LocalType) ?? Enumerable.Empty<Type>())))
                 .Concat(t.GetConstructors(All).SelectMany(c => c.GetParameters().Select(p => p.ParameterType))));
-        Assert.DoesNotContain(used, t => t.ToString().Contains("PaymentRegistration"));
+        var names = used.Select(t => t.ToString()).ToList();
+        Assert.Contains(names, n => n.Contains("IPaymentProposalCoordinator"));
+        Assert.DoesNotContain(names, n => n.Contains("ConfirmationCoordinator") ||
+                                          n.Contains("PaymentRegistrationCoordinator") ||
+                                          n.Contains("ExpenseRegistrationCoordinator") ||
+                                          n.Contains("PaymentCommitService"));
     }
 }

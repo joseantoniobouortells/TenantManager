@@ -27,7 +27,8 @@ public class McpServerTests : IDisposable
     // Every other tool must be declared read-only.
     private static readonly string[] WritingTools =
     {
-        "save_bank_column_mapping", "propose_single_expense", "propose_statement_expenses", "request_expense_registration"
+        "save_bank_column_mapping", "propose_single_expense", "propose_statement_expenses", "request_expense_registration",
+        "propose_payment", "request_payment_registration"
     };
 
     public McpServerTests()
@@ -331,7 +332,7 @@ public class McpServerTests : IDisposable
         // 1. Discover tools and assert strictly read-only surface (no write, SQL, or shell tools)
         var tools = await client.ListToolsAsync();
         var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
-        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "save_bank_column_mapping" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "get_payment_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_payment", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "request_payment_registration", "save_bank_column_mapping" }, toolNames);
         foreach (var tool in tools)
         {
             bool expectedReadOnly = !WritingTools.Contains(tool.Name);
@@ -480,7 +481,7 @@ public class McpServerTests : IDisposable
 
         var tools = await client.ListToolsAsync();
         var toolNames = tools.Select(t => t.Name).OrderBy(n => n).ToList();
-        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "save_bank_column_mapping" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "get_payment_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_payment", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "request_payment_registration", "save_bank_column_mapping" }, toolNames);
         foreach (var tool in tools)
         {
             bool expectedReadOnly = !WritingTools.Contains(tool.Name);
@@ -592,7 +593,7 @@ public class McpServerTests : IDisposable
             .Select(t => t.GetProperty("name").GetString())
             .OrderBy(n => n)
             .ToList();
-        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "save_bank_column_mapping" }, names);
+        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "get_payment_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_payment", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "request_payment_registration", "save_bank_column_mapping" }, names);
 
         // 4. Close stdin cleanly and verify exit + DB immutability
         proc.StandardInput.Close();
@@ -699,7 +700,7 @@ public class McpServerTests : IDisposable
             .Select(t => t.GetProperty("name").GetString())
             .OrderBy(n => n)
             .ToList();
-        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "save_bank_column_mapping" }, toolNames);
+        Assert.Equal(new[] { "explain_charge", "get_expense_registration_status", "get_payment_registration_status", "list_bank_column_mappings", "list_expense_categories", "list_expenses", "list_properties", "list_tenants", "preview_bank_statement_import", "propose_payment", "propose_single_expense", "propose_statement_expenses", "request_expense_registration", "request_payment_registration", "save_bank_column_mapping" }, toolNames);
 
         string BuildExplainCall(int id) => JsonSerializer.Serialize(new
         {

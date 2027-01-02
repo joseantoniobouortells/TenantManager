@@ -100,6 +100,8 @@ public sealed class PaymentConfirmationViewModel : ViewModelBase
     public bool HasExcess => _proposal.Details.ExcessAmount > 0m;
     public string ExcessText { get; }
 
+    public bool IsMissingInvoices => _proposal.Details.IsMissingInvoices;
+
     public RelayCommand AcceptCommand { get; }
 
     /// <summary>Cancel before the result and Close after it. Cancelling rejects the proposal.</summary>

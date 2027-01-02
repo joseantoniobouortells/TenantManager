@@ -111,6 +111,14 @@ public class PaymentConfirmationWindowTests
         Assert.Contains("PaymentOptions.IsWriteEnabled = settings.IsMcpPaymentWriteEnabled", app);
         Assert.Contains("PaymentOptions.Close();", app);
         Assert.Contains("_paymentCoordinator?.DiscardAll()", app);
-        Assert.DoesNotContain("IPaymentProposalCoordinator", app);
+
+        // Outside the application only the part that cannot accept is handed out.
+        Assert.Matches(@"public static IPaymentProposalCoordinator\? PaymentProposals => _paymentCoordinator\?\.Proposals;", app);
+        Assert.Single(Regex.Matches(app, @"IPaymentProposalCoordinator"));
+        Assert.DoesNotMatch(@"public[^;{]*\bPaymentRegistrationCoordinator\b", app);
+        Assert.DoesNotMatch(@"_paymentCoordinator\??\.Accept", app);
+        var start = Assert.Single(Regex.Matches(app, @"McpServer\.StartAsync\([^;]*;")).Value;
+        Assert.Contains("PaymentProposals", start);
+        Assert.DoesNotContain("_paymentCoordinator", start);
     }
 }

@@ -1,6 +1,6 @@
 # TenantManager MCP Server
 
-`TenantManager.Mcp` provides a local **Model Context Protocol (MCP)** server that exposes deterministic queries, such as rental charge explanations, directly from `TenantManager.Core` (zero Avalonia/UI dependency in Core/Mcp, zero LLM dependency). It opens the database read-only, and by default it only allows queries: registering expenses requires enabling a permission in Settings and accepting each proposal in an application window (see section 2).
+`TenantManager.Mcp` provides a local **Model Context Protocol (MCP)** server that exposes deterministic queries, such as rental charge explanations, directly from `TenantManager.Core` (zero Avalonia/UI dependency in Core/Mcp, zero LLM dependency). It opens the database read-only, and by default it only allows queries: registering expenses or payments requires enabling its permission in Settings and accepting each proposal in an application window (see section 2).
 
 It supports **two local transports** sharing the exact same read-only SQLite layer and tool set:
 1. **Integrated Local Streamable HTTP (`http://127.0.0.1:<port>/mcp`):** Starts automatically when you open `TenantManager.App` (configurable in **Settings**, default port `5189`) and shuts down cleanly on exit. Can also be run standalone via `TenantManager.Mcp --db <path> --http --port 5189`.
@@ -17,6 +17,7 @@ It supports **two local transports** sharing the exact same read-only SQLite lay
 - **Loopback-Only Binding & Anti-CSRF:** Binds strictly to `127.0.0.1` (never `0.0.0.0`), requires constant-time Bearer token verification (`401`), validates `Host` (`127.0.0.1`/`localhost`), and rejects any browser `Origin` header (`403`).
 - **No Tool Writes to the Database Directly:** There is no arbitrary SQL and no shell access. `save_bank_column_mapping` only writes a local configuration file, outside SQLite.
 - **Registering Expenses (Permission Disabled by Default):** **Settings → Local MCP Server → Allow registering expenses via MCP** and its expiry time (1–60 minutes, 15 by default) take effect without restarting the server. `TenantManager.App`, not the MCP server, saves the expenses, and only after the user accepts the proposal in the confirmation window. See section 5.
+- **Registering Payments (Separate Permission, Disabled by Default):** **Allow registering payments via MCP** works in the same way and shares the expiry time. Enabling one permission does not enable the other. See section 6.
 - **Privacy Notice (External/Cloud Models):** MCP does **not** by itself keep data local. If your MCP client forwards tool outputs to an external/cloud model (such as ChatGPT / OpenAI, Claude, or Gemini), tenant names and financial amounts returned by the tools will leave your machine.
 
 ## 3. Recommended App-Dependent Setup (One-Time Configuration, Zero Token Re-Copying)
@@ -162,14 +163,66 @@ Each registration adds lines to `expense-registration-audit.jsonl`, next to `set
 
 These variables do not isolate everything. `settings.json` has no variable: the application uses, and changes, your **real settings**, and the installed application will read them the next time it opens. That is why steps 4 and 9 matter. It also uses the real pairing token (`mcp-token`), so the client needs no changes; `TENANTMANAGER_MCP_TOKEN_FILE` changes it, but then the client needs the same path. Without `TENANTMANAGER_BANK_MAPPINGS_FILE` and `TENANTMANAGER_EXPENSE_AUDIT_FILE`, column mappings and audit lines would go to the real folder.
 
-## 6. Lifecycle & Troubleshooting Notes
+## 6. Registering Payments
+
+| Tool | Parameters | Result |
+|---|---|---|
+| `propose_payment` | `propertyId`, `tenantId`, `year`, `month`, `amount` (EUR), `paidDate` (`YYYY-MM-DD`), `notes` (optional), `allowExcess` (default `false`) | A proposal with one payment |
+| `request_payment_registration` | `proposalId`, `digest`, `userConfirmed` (must be `true`) | `awaiting_confirmation` at once; the application opens its window |
+| `get_payment_registration_status` | `proposalId` | State of the proposal, with `paymentId` when it is `registered` |
+
+The flow and the states are the same as for expenses (section 5). Only one proposal can await confirmation, of expenses or of payments.
+
+The application calculates the expected amounts, and they cannot be sent: `propose_payment` refuses any other field. The proposal shows the same as the window:
+
+- `expectedRentAmount`, `expectedExpenseAmount` and their sum, `expectedAmount`.
+- `creditAppliedAmount`: credit from previous months.
+- `paidBefore`, `paidAfter`, `pendingBefore`, `pendingAfter`, `statusBefore` and `statusAfter`. Debt from other months is not part of what is pending.
+- `excessAmount`: the part above what is pending. It needs `allowExcess`.
+- `expenseNotice`: see below. It is `null` if there is nothing to say.
+- The property, tenant, dates, notes and `expiresAt`.
+
+A month that is partially paid keeps its stored expected amounts, and the new payment is added to it.
+
+**Month without invoices:** if the contract has variable expenses and the month, past, current or future, has no chargeable invoice, `expenseNotice` and the window say that the expenses are 0 € and that the month may become paid without them. If the first invoice is added before accepting, the result is `conflict`. There is no notice when an invoice would not change the amount: in the first month of a contract, with a percentage of 0 (such as garage spots), and in a partially paid month that keeps other expenses.
+
+### Error Codes
+`write_disabled`, `write_unavailable`, `confirmation_required`, `confirmation_in_progress`, `proposal_not_found`, `proposal_expired`, `digest_mismatch` and `unexpected_error` mean the same as for expenses. The others are:
+
+| Code | Meaning |
+|---|---|
+| `unknown_field` | A field that is not accepted, such as an expected amount |
+| `invalid_year`, `invalid_month`, `invalid_amount`, `invalid_date`, `future_date` | That value is not valid |
+| `property_not_found`, `property_inactive`, `tenant_not_found`, `no_contract` | There is nothing to charge with those data |
+| `already_paid`, `waived` | The month does not admit more payments |
+| `exceeds_pending` | The amount is greater than what is pending; repeat with `allowExcess` only if the user confirms it |
+| `expense_review_required` | The contract covers only part of the previous month. Register the payment in the application |
+| `payment_in_another_property`, `ambiguous_payment`, `unsupported_status` | Review the stored payment in the application |
+
+Without the open application, the answer is always `write_unavailable`. Unknown fields and a `paidDate` in another format are refused before checking the permission; the rest, after it.
+
+### Audit
+The lines go to `payment-registration-audit.jsonl`, in the same folder as the audit of expenses, also when `TENANTMANAGER_EXPENSE_AUDIT_FILE` changes it. They contain the time, identifiers, digest and outcome; never names, amounts or notes.
+
+### Manual Test With a Fictitious Database
+1. Follow steps 1 to 5 of the manual test of section 5 with a new database; its expenses would change the amounts below. In step 4, write down also **Allow registering payments via MCP** and disable it. In step 5, enable that permission instead of the one for expenses.
+2. **Complete payment.** Ask for a payment of 379.77 EUR from `Demo Tenant Historical` for November 2026, in property 1, with date 2026-12-28. The proposal shows 300.00 of rent, 79.77 of expenses and 0.00 pending after. Agree, accept in the window, and check that the state is `registered` and **Payments** shows the month as paid.
+3. **Partial payment, and the rest.** Ask for 200.00 EUR from `Demo Tenant Pending` for December 2026. The proposal shows 365.76 expected, 0.76 of credit, 365.00 pending before and 165.00 after, with status `partial`. Accept it. Then ask for 165.00 EUR for the same month: 200.00 paid before, 365.00 after, and status `paid`. Accept it.
+4. **Month already paid.** Ask again for 10.00 EUR for that tenant and month. The answer is `already_paid`, without a proposal.
+5. **Excess.** Ask for 310.00 EUR from `Demo Tenant Historical` for October 2026. The answer is `exceeds_pending`. Confirm the excess: the new proposal and the window show an excess of 10.00. There is no notice about invoices, because it is the first month of the contract. Accept it.
+6. **Month without invoices.** The database has no month like this, so create it: in **Contracts**, add an extension to the contract of `Demo Tenant Historical` from 2027-01-01 to 2027-03-31, with a rent of 300 and variable expenses of 50 %. Ask for 290.00 EUR for January 2027. The proposal shows 300.00 expected, 10.00 of credit, `expenseNotice` and status `paid` after. Request the registration, and check that the window shows the notice.
+7. **Invoice added before accepting.** With that window open, add in **Expenses** an electricity expense of 20.00 for January 2027. Accept in the window: the result is a conflict and nothing is saved.
+8. Check that nothing is saved when you cancel the window and when the permission is disabled.
+9. Follow steps 9 and 10 of section 5, and restore also the permission of payments (disabled by default).
+
+## 7. Lifecycle & Troubleshooting Notes
 - **App closed:** `127.0.0.1:5189` stops listening; both direct HTTP clients and `--bridge` fail cleanly without accessing any data.
 - **App restarted:** Reuses the same `0600` pairing token; `--bridge` and paired HTTP clients reconnect automatically without re-copying tokens.
 - **Duplicate instance / busy port:** Second instance reports `PortInUse` in Settings without crashing the app.
 - **Revoking / rotating token:** Click **Rotate Token** in Settings; old tokens immediately receive `401 Unauthorized`, while `--bridge` automatically picks up the new `0600` token.
 - **Protocol framing (`stdio` / `--bridge`):** Uses NDJSON (not LSP `Content-Length`); keep `stdin` open until responses are read.
 
-## 7. Reproducing Automated Verification
+## 8. Reproducing Automated Verification
 ```bash
 dotnet test tests/TenantManager.Tests/TenantManager.Tests.csproj --filter "FullyQualifiedName~McpServerTests"
 ```

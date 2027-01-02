@@ -26,7 +26,7 @@ public partial class App : Application
     private readonly object _shutdownSync = new();
     private Task? _mcpShutdownTask;
     private static ExpenseRegistrationCoordinator? _expenseCoordinator;
-    private PaymentRegistrationCoordinator? _paymentCoordinator;
+    private static PaymentRegistrationCoordinator? _paymentCoordinator;
     // Expenses and payments share it, so there is only one confirmation window to answer at a time.
     private readonly ConfirmationSlot _confirmationSlot = new();
 
@@ -39,11 +39,14 @@ public partial class App : Application
     /// <summary>Permission and expiry for registering expenses through MCP, as set in Settings.</summary>
     public static ExpenseRegistrationOptions ExpenseOptions { get; } = new();
 
-    /// <summary>The same for payments. The MCP server has no tools for payments yet, so nothing can propose them.</summary>
+    /// <summary>The same for payments, with its own permission.</summary>
     public static PaymentRegistrationOptions PaymentOptions { get; } = new();
 
     /// <summary>The only part of the expense coordinator meant for the MCP server; it cannot accept proposals.</summary>
     public static IExpenseProposalCoordinator? ExpenseProposals => _expenseCoordinator?.Proposals;
+
+    /// <summary>The same for payments.</summary>
+    public static IPaymentProposalCoordinator? PaymentProposals => _paymentCoordinator?.Proposals;
 
     public override void Initialize()
     {
@@ -79,7 +82,7 @@ public partial class App : Application
                 ? explicitToken.Trim()
                 : McpTokenStore.GetOrCreateToken();
             var startupToken = _appShutdownCts.Token;
-            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, ExpenseProposals, startupToken), startupToken);
+            _ = Task.Run(() => McpServer.StartAsync(DatabasePath.FullPath, port, token, ExpenseProposals, PaymentProposals, startupToken), startupToken);
         }
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) => WaitForMcpShutdownBounded();

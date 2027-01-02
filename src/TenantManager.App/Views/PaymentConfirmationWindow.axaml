@@ -35,7 +35,7 @@
         </Style>
     </Window.Styles>
 
-    <!-- Only the details scroll: the new amount, the excess and the buttons are always visible. -->
+    <!-- Only the details scroll: the new amount, the notices and the buttons are always visible. -->
     <Grid RowDefinitions="Auto,*,Auto" Margin="24">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0 0 0 16">
             <TextBlock Classes="H2" Text="{DynamicResource PaymentConfirmTitle}" Margin="0" TextWrapping="Wrap" />
@@ -116,6 +116,10 @@
                     </Grid>
                     <TextBlock Text="{DynamicResource PaymentConfirmExcessDetail}" FontSize="12" TextWrapping="Wrap" />
                 </StackPanel>
+            </Border>
+
+            <Border IsVisible="{Binding IsMissingInvoices}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+                <TextBlock Text="{DynamicResource PaymentConfirmMissingInvoices}" FontSize="12" TextWrapping="Wrap" />
             </Border>
 
             <TextBlock Text="{DynamicResource ExpenseConfirmSaving}" IsVisible="{Binding IsSaving}" FontWeight="SemiBold" />

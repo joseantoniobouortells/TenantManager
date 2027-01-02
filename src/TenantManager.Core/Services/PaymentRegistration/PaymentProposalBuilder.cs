@@ -194,6 +194,8 @@ internal sealed class PaymentProposalBuilder
             newNotes,
             notesAfter)
         {
+            // A partial payment that keeps other expenses does not depend on the invoices.
+            IsMissingInvoices = charge.IsMissingInvoices && expense == 0m,
             Existing = existing == null ? null : PaymentValues.From(existing),
             ContractTerms = DescribeTerms(contracts, extensions, request.Year, request.Month)
         }, null);

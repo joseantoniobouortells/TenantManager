@@ -43,6 +43,7 @@ public static class PaymentReasonCodes
     public const string PaymentChanged = "payment_changed";
     public const string ContractChanged = "contract_changed";
     public const string ExpectedAmountChanged = "expected_amount_changed";
+    public const string InvoicesChanged = "invoices_changed";
     public const string CreditChanged = "credit_changed";
     public const string AuditUnavailable = "audit_unavailable";
     public const string SaveFailed = "save_failed";
@@ -116,6 +117,11 @@ public sealed record PaymentProposalDetails(
     string? NotesAfter)
 {
     public decimal ExpectedAmount => ExpectedRentAmount + ExpectedExpenseAmount;
+
+    /// <summary>
+    /// The expenses are zero only because the month has no chargeable invoice yet, so it may become paid without them.
+    /// </summary>
+    public bool IsMissingInvoices { get; init; }
 
     // Exact content of the stored payment, and terms of the contracts that cover the month.
     internal PaymentValues? Existing { get; init; }

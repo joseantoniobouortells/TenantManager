@@ -360,6 +360,20 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             : 0m;
     }
 
+    /// <summary>
+    /// Updates the balance of an open form after other payments change. What the user wrote stays; an amount that is
+    /// still the suggested one follows the new balance, so that it is not saved with the old one.
+    /// </summary>
+    private void RefreshOpenFormBalance()
+    {
+        if (!IsEditing) return;
+
+        var shownBalance = EditPriorBalance;
+        RefreshEditPriorBalance();
+        if (EditPriorBalance != shownBalance && _editingPayment == null && !_isPaidAmountManuallyEdited)
+            SetEditPaidAmountProgrammatically(EditSuggestedPaidAmount);
+    }
+
     public decimal EditPaidAmount
     {
         get => _editPaidAmount;
@@ -523,6 +537,7 @@ public class MonthlyPaymentListViewModel : ViewModelBase
             _editingPayment = reloaded;
             IsEditedPaymentChanged = DiffersFromOpening(reloaded);
         }
+        RefreshOpenFormBalance();
 
         // 2. Compute pending payments automatically from active contracts
         ComputePendingPayments(tenantLookup);
@@ -770,7 +785,9 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         int? propertyId = null)
     {
         int balancePropertyId = propertyId ?? _currentPropertyId;
+        // Without tracking: a tracked payment would keep its old values after another context changes it.
         var payments = _db.MonthlyPayments
+            .AsNoTracking()
             .Where(p => p.TenantId == tenantId && p.PropertyId == balancePropertyId)
             .ToList();
         return TenantBalanceCalculator.CalculateBalance(

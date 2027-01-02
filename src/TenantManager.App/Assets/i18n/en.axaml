@@ -327,11 +327,11 @@
     <system:String x:Key="CompareCurrentRecalculationButton">Compare with current recalculation</system:String>
     <system:String x:Key="CloseButton">Close</system:String>
     <system:String x:Key="McpSettingsLabel">Local MCP Server</system:String>
-    <system:String x:Key="McpSettingsDesc">Lets MCP clients on this computer query your data on 127.0.0.1 while the app is open. By default it only allows queries: registering expenses requires enabling the permission and accepting each proposal in an application window.</system:String>
+    <system:String x:Key="McpSettingsDesc">Lets MCP clients on this computer query your data on 127.0.0.1 while the app is open. By default it only allows queries: registering expenses or payments requires enabling its permission and accepting each proposal in an application window.</system:String>
     <system:String x:Key="McpExpenseWriteLabel">Allow registering expenses via MCP</system:String>
     <system:String x:Key="McpExpenseWriteDesc">Nothing is saved until you accept it in the confirmation window. You can disable this at any time, even with a proposal open.</system:String>
-    <system:String x:Key="McpPaymentWriteLabel">Allow registering payments via MCP (not available yet)</system:String>
-    <system:String x:Key="McpPaymentWriteDesc">MCP clients cannot propose payments yet, so this permission has no effect for now. It is independent of the one for expenses. When they can, nothing will be saved until you accept it in the confirmation window.</system:String>
+    <system:String x:Key="McpPaymentWriteLabel">Allow registering payments via MCP</system:String>
+    <system:String x:Key="McpPaymentWriteDesc">It is independent of the one for expenses. Nothing is saved until you accept it in the confirmation window. You can disable this at any time, even with a proposal open.</system:String>
     <system:String x:Key="McpExpenseExpiryLabel">Expense and payment proposals expire after (minutes):</system:String>
     <system:String x:Key="ExpenseConfirmTitle">Confirm expense registration</system:String>
     <system:String x:Key="ExpenseConfirmTimeLeft">Expires in</system:String>
@@ -385,6 +385,7 @@
     <system:String x:Key="PaymentConfirmAmount">Amount of the new payment</system:String>
     <system:String x:Key="PaymentConfirmExcess">The amount exceeds what is pending for the month by</system:String>
     <system:String x:Key="PaymentConfirmExcessDetail">The excess will count towards the tenant's balance. Accept only if the amount is correct.</system:String>
+    <system:String x:Key="PaymentConfirmMissingInvoices">The contract has variable expenses, but this month has no chargeable invoice: the expenses are €0. The month may become paid without them.</system:String>
     <system:String x:Key="PaymentConfirmRegistered">Payment registered</system:String>
     <system:String x:Key="PaymentConfirmRejected">Proposal rejected: nothing was registered</system:String>
     <system:String x:Key="PaymentConfirmExpired">Proposal expired: nothing was registered</system:String>

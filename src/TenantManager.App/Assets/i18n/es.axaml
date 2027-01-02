@@ -327,11 +327,11 @@
     <system:String x:Key="CompareCurrentRecalculationButton">Comparar con recálculo actual</system:String>
     <system:String x:Key="CloseButton">Cerrar</system:String>
     <system:String x:Key="McpSettingsLabel">Servidor MCP Local</system:String>
-    <system:String x:Key="McpSettingsDesc">Permite a los clientes MCP de este equipo consultar tus datos en 127.0.0.1 mientras la aplicación está abierta. De serie solo permite consultar: para registrar gastos hace falta activar el permiso y aceptar cada propuesta en una ventana de la aplicación.</system:String>
+    <system:String x:Key="McpSettingsDesc">Permite a los clientes MCP de este equipo consultar tus datos en 127.0.0.1 mientras la aplicación está abierta. De serie solo permite consultar: para registrar gastos o cobros hace falta activar su permiso y aceptar cada propuesta en una ventana de la aplicación.</system:String>
     <system:String x:Key="McpExpenseWriteLabel">Permitir registrar gastos mediante MCP</system:String>
     <system:String x:Key="McpExpenseWriteDesc">Nada se guarda hasta que lo aceptas en la ventana de confirmación. Puedes desactivarlo en cualquier momento, también con una propuesta abierta.</system:String>
-    <system:String x:Key="McpPaymentWriteLabel">Permitir registrar cobros mediante MCP (aún no disponible)</system:String>
-    <system:String x:Key="McpPaymentWriteDesc">Los clientes MCP todavía no pueden proponer cobros, así que este permiso no tiene efecto por ahora. Es independiente del de gastos. Cuando se puedan proponer, nada se guardará hasta que lo aceptes en la ventana de confirmación.</system:String>
+    <system:String x:Key="McpPaymentWriteLabel">Permitir registrar cobros mediante MCP</system:String>
+    <system:String x:Key="McpPaymentWriteDesc">Es independiente del de gastos. Nada se guarda hasta que lo aceptas en la ventana de confirmación. Puedes desactivarlo en cualquier momento, también con una propuesta abierta.</system:String>
     <system:String x:Key="McpExpenseExpiryLabel">Las propuestas de gastos y de cobros caducan a los (minutos):</system:String>
     <system:String x:Key="ExpenseConfirmTitle">Confirmar registro de gastos</system:String>
     <system:String x:Key="ExpenseConfirmTimeLeft">Caduca en</system:String>
@@ -385,6 +385,7 @@
     <system:String x:Key="PaymentConfirmAmount">Importe del nuevo cobro</system:String>
     <system:String x:Key="PaymentConfirmExcess">El importe supera lo pendiente del mes en</system:String>
     <system:String x:Key="PaymentConfirmExcessDetail">El exceso se tendrá en cuenta en el saldo del inquilino. Acepta solo si el importe es correcto.</system:String>
+    <system:String x:Key="PaymentConfirmMissingInvoices">El contrato tiene gastos variables, pero este mes no hay ninguna factura repercutible: los gastos son 0 €. El mes puede quedar pagado sin ellos.</system:String>
     <system:String x:Key="PaymentConfirmRegistered">Cobro registrado</system:String>
     <system:String x:Key="PaymentConfirmRejected">Propuesta rechazada: no se ha registrado nada</system:String>
     <system:String x:Key="PaymentConfirmExpired">Propuesta caducada: no se ha registrado nada</system:String>
