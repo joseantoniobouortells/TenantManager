@@ -223,7 +223,10 @@
     <system:String x:Key="PaymentSaveFailedNotice">No se ha podido guardar el pago. Inténtalo de nuevo.</system:String>
     <system:String x:Key="SaveFailedNotice">No se han podido guardar los cambios. Inténtalo de nuevo.</system:String>
     <system:String x:Key="DeleteFailedNotice">No se ha podido eliminar. Inténtalo de nuevo.</system:String>
-    <system:String x:Key="CategoryDeleteFailedNotice">No se ha podido eliminar la categoría. Comprueba que no se usa en los porcentajes de ningún contrato.</system:String>
+    <system:String x:Key="CategoryDeleteFailedNotice">No se ha podido eliminar la categoría. Inténtalo de nuevo. Si vuelve a fallar, puede que algún contrato la use en sus porcentajes.</system:String>
+    <system:String x:Key="CategoryInUseNotice">No se puede eliminar porque hay gastos con esta categoría. Asígnales otra primero.</system:String>
+    <system:String x:Key="CategoryUsageCountLabel">Gastos con esta categoría:</system:String>
+    <system:String x:Key="PaymentsToDeleteLabel">Pagos que se van a eliminar:</system:String>
     <system:String x:Key="YearLabel">Año</system:String>
     <system:String x:Key="MonthLabel">Mes</system:String>
     <system:String x:Key="PaidDateLabel">Fecha de Pago (opcional)</system:String>

@@ -136,8 +136,12 @@ public class MonthlyPaymentListViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedItem, value))
             {
-                IsConfirmingDeletePayment = false;
-                if (_selectedItem != null) EditPayment();
+                // Reloading the list also sets null here, and that must not discard a pending deletion.
+                if (_selectedItem != null)
+                {
+                    CancelDeletePayment();
+                    EditPayment();
+                }
             }
         }
     }
@@ -508,6 +512,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     public void LoadPayments(int propertyId)
     {
+        if (propertyId != _currentPropertyId) CancelDeletePayment();
+
         _currentPropertyId = propertyId;
         OnPropertyChanged(nameof(IsFormFromAnotherProperty));
         if (_currentPropertyId == 0) return;
@@ -546,8 +552,8 @@ public class MonthlyPaymentListViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Shows payments saved by another AppDbContext. Unlike <see cref="LoadPayments"/>, it keeps the selection;
-    /// both keep the open form, the search and the order.
+    /// Shows payments that have just changed, also from another AppDbContext. Unlike <see cref="LoadPayments"/>, it
+    /// keeps the selection and closes the delete confirmation; both keep the open form, the search and the order.
     /// </summary>
     public void RefreshPayments(int propertyId)
     {
@@ -1222,15 +1228,15 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     // ─── Delete ──────────────────────────────────────────────────────────────
 
+    /// <summary>Asks for confirmation to delete the given payments. They are deleted all together or none.</summary>
     public void DeletePayments(IEnumerable<PaymentDisplayItem> itemsToDelete)
     {
-        if (itemsToDelete == null || !itemsToDelete.Any()) return;
+        var ids = itemsToDelete.Select(i => i.Payment.Id).Distinct().ToList();
+        if (ids.Count == 0) return;
 
-        foreach (var item in itemsToDelete)
-            _db.MonthlyPayments.Remove(item.Payment);
-
-        _db.SaveChanges();
-        LoadPayments(_currentPropertyId);
+        SetPaymentsToDelete(ids);
+        HasDeleteError = false;
+        IsConfirmingDeletePayment = true;
     }
 
     private bool _isConfirmingDeletePayment;
@@ -1246,36 +1252,51 @@ public class MonthlyPaymentListViewModel : ViewModelBase
 
     public bool IsMainContentEnabled => !IsConfirmingDeletePayment && !IsShowingExplanation;
 
-    private PaymentDisplayItem? _paymentToDelete;
+    private bool _hasDeleteError;
+    /// <summary>True when the deletion failed. The confirmation stays open to try again.</summary>
+    public bool HasDeleteError
+    {
+        get => _hasDeleteError;
+        private set => SetProperty(ref _hasDeleteError, value);
+    }
+
+    // The identifiers and not the records, which are no longer tracked after a reload.
+    private List<int> _paymentsToDeleteIds = new();
+
+    /// <summary>Number of payments that the open confirmation would delete.</summary>
+    public int PaymentsToDeleteCount => _paymentsToDeleteIds.Count;
+
+    private void SetPaymentsToDelete(List<int> ids)
+    {
+        _paymentsToDeleteIds = ids;
+        OnPropertyChanged(nameof(PaymentsToDeleteCount));
+    }
 
     private void DeletePayment(object? param)
     {
-        if (param is PaymentDisplayItem item)
-        {
-            _paymentToDelete = item;
-            IsConfirmingDeletePayment = true;
-        }
+        if (param is PaymentDisplayItem item) DeletePayments(new[] { item });
     }
 
     private void ConfirmDeletePayment()
     {
-        if (_paymentToDelete != null)
-        {
-            _db.MonthlyPayments.Remove(_paymentToDelete.Payment);
-            _db.SaveChanges();
+        var ids = _paymentsToDeleteIds;
+        if (ids.Count == 0) return;
 
-            if (SelectedItem?.Payment?.Id == _paymentToDelete.Payment.Id)
-                SelectedItem = null;
+        HasDeleteError = !_db.TryDelete<MonthlyPayment>(p => ids.Contains(p.Id));
+        if (HasDeleteError) return;
 
-            _paymentToDelete = null;
-            IsConfirmingDeletePayment = false;
-            LoadPayments(_currentPropertyId);
-        }
+        // A form open for another payment is kept.
+        if (_editingPayment != null && ids.Contains(_editingPayment.Id)) CancelEdit();
+
+        CancelDeletePayment();
+        RefreshPayments(_currentPropertyId);
     }
 
+    /// <summary>Closes the confirmation without deleting.</summary>
     private void CancelDeletePayment()
     {
-        _paymentToDelete = null;
+        SetPaymentsToDelete(new List<int>());
+        HasDeleteError = false;
         IsConfirmingDeletePayment = false;
     }
 

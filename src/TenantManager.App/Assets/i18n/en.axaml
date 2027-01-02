@@ -223,7 +223,10 @@
     <system:String x:Key="PaymentSaveFailedNotice">The payment could not be saved. Try again.</system:String>
     <system:String x:Key="SaveFailedNotice">The changes could not be saved. Try again.</system:String>
     <system:String x:Key="DeleteFailedNotice">It could not be deleted. Try again.</system:String>
-    <system:String x:Key="CategoryDeleteFailedNotice">The category could not be deleted. Check that no contract uses it in its percentages.</system:String>
+    <system:String x:Key="CategoryDeleteFailedNotice">The category could not be deleted. Try again. If it fails again, a contract may be using it in its percentages.</system:String>
+    <system:String x:Key="CategoryInUseNotice">It cannot be deleted because there are expenses with this category. Assign them another one first.</system:String>
+    <system:String x:Key="CategoryUsageCountLabel">Expenses with this category:</system:String>
+    <system:String x:Key="PaymentsToDeleteLabel">Payments to delete:</system:String>
     <system:String x:Key="YearLabel">Year</system:String>
     <system:String x:Key="MonthLabel">Month</system:String>
     <system:String x:Key="PaidDateLabel">Paid Date (optional)</system:String>

@@ -29,7 +29,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private bool _isEditingExistingCategory;
     private string _newCategoryName = string.Empty;
     private bool _newCategoryIsChargeable;
-    private string _categoryErrorMessage = string.Empty;
+    private int _categoryUsageCount;
 
     private decimal _editYear;
     private decimal _editMonth;
@@ -191,7 +191,18 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         set => SetProperty(ref _isManagingCategory, value);
     }
 
-    public string CategoryOverlayTitle => _isEditingExistingCategory ? "Editar Categoría" : "Añadir Categoría de Gasto";
+    /// <summary>True when the category form edits a stored category, and false when it adds one.</summary>
+    public bool IsEditingExistingCategory
+    {
+        get => _isEditingExistingCategory;
+        private set
+        {
+            if (SetProperty(ref _isEditingExistingCategory, value))
+                OnPropertyChanged(nameof(CategoryOverlayTitle));
+        }
+    }
+
+    public string CategoryOverlayTitle => IsEditingExistingCategory ? "Editar Categoría" : "Añadir Categoría de Gasto";
 
     public string NewCategoryName
     {
@@ -205,11 +216,19 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         set => SetProperty(ref _newCategoryIsChargeable, value);
     }
 
-    public string CategoryErrorMessage
+    /// <summary>Number of expenses that prevented the last deletion of the category, or 0.</summary>
+    public int CategoryUsageCount
     {
-        get => _categoryErrorMessage;
-        set => SetProperty(ref _categoryErrorMessage, value);
+        get => _categoryUsageCount;
+        private set
+        {
+            if (SetProperty(ref _categoryUsageCount, value))
+                OnPropertyChanged(nameof(HasCategoryInUseError));
+        }
     }
+
+    /// <summary>True when the category was not deleted because there are expenses that use it.</summary>
+    public bool HasCategoryInUseError => CategoryUsageCount > 0;
 
     private bool _hasCategorySaveError;
     /// <summary>True when the last save of the category form failed.</summary>
@@ -229,7 +248,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void ClearCategoryErrors()
     {
-        CategoryErrorMessage = string.Empty;
+        CategoryUsageCount = 0;
         HasCategorySaveError = false;
         HasCategoryDeleteError = false;
     }
@@ -510,8 +529,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void StartNewCategory()
     {
-        _isEditingExistingCategory = false;
-        OnPropertyChanged(nameof(CategoryOverlayTitle));
+        IsEditingExistingCategory = false;
         NewCategoryName = string.Empty;
         NewCategoryIsChargeable = false;
         ClearCategoryErrors();
@@ -521,8 +539,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
     private void StartEditCategory()
     {
         if (EditCategory == null) return;
-        _isEditingExistingCategory = true;
-        OnPropertyChanged(nameof(CategoryOverlayTitle));
+        IsEditingExistingCategory = true;
         NewCategoryName = EditCategory.Name;
         NewCategoryIsChargeable = EditCategory.IsChargeable;
         ClearCategoryErrors();
@@ -535,12 +552,8 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
         ClearCategoryErrors();
         int categoryId = EditCategory.Id;
-        int usageCount = _db.ExpenseInvoices.Count(i => i.CategoryId == categoryId);
-        if (usageCount > 0)
-        {
-            CategoryErrorMessage = $"No se puede eliminar: hay {usageCount} gastos usando esta categoría. Reasígnalos a otra categoría primero.";
-            return;
-        }
+        CategoryUsageCount = _db.ExpenseInvoices.Count(i => i.CategoryId == categoryId);
+        if (HasCategoryInUseError) return;
 
         HasCategoryDeleteError = !_db.TryDelete<ExpenseCategory>(c => c.Id == categoryId);
         if (HasCategoryDeleteError) return;
@@ -569,7 +582,7 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
         ClearCategoryErrors();
         int selectedId = 0;
 
-        if (_isEditingExistingCategory && EditCategory != null)
+        if (IsEditingExistingCategory && EditCategory != null)
         {
             var cat = _db.ExpenseCategories.Find(EditCategory.Id);
             if (cat != null)
@@ -715,12 +728,13 @@ public class ExpenseInvoiceListViewModel : ViewModelBase
 
     private void DeleteInvoice(object? param)
     {
-        if (param is ExpenseInvoice invoice)
-        {
-            _invoiceToDeleteId = invoice.Id;
-            HasDeleteError = false;
-            IsConfirmingDeleteInvoice = true;
-        }
+        // The button of the form has no parameter: it deletes the open expense, if its property is the loaded one.
+        var invoice = param as ExpenseInvoice ?? (IsFormFromAnotherProperty ? null : _editingInvoice);
+        if (invoice == null) return;
+
+        _invoiceToDeleteId = invoice.Id;
+        HasDeleteError = false;
+        IsConfirmingDeleteInvoice = true;
     }
 
     private void ConfirmDeleteInvoice()

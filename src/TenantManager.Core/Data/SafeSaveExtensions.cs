@@ -26,17 +26,17 @@ public static class SafeSaveExtensions
     }
 
     /// <summary>
-    /// Deletes the record that matches, looked up again in the database. Returns true if it no longer exists,
-    /// even if it had already been deleted, and false if it could not be deleted.
+    /// Deletes all the records that match, looked up again in the database. Returns true if none of them exists any
+    /// more, even if they had already been deleted, and false if they could not be deleted: then none of them is.
     /// </summary>
     public static bool TryDelete<T>(this AppDbContext db, Expression<Func<T, bool>> match) where T : class
     {
         try
         {
-            var entity = db.Set<T>().FirstOrDefault(match);
-            if (entity == null) return true;
+            var entities = db.Set<T>().Where(match).ToList();
+            if (entities.Count == 0) return true;
 
-            db.Remove(entity);
+            db.RemoveRange(entities);
             db.SaveChanges();
             return true;
         }

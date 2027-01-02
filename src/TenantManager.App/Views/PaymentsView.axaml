@@ -278,13 +278,24 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Width="320"
-                    Height="160"
+                    MinHeight="160"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="20">
                 <StackPanel Spacing="16" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource ConfirmDeleteTitle}" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                        <TextBlock Text="{DynamicResource PaymentsToDeleteLabel}" FontSize="12" />
+                        <TextBlock Text="{Binding PaymentList.PaymentsToDeleteCount}" FontSize="12" FontWeight="SemiBold" />
+                    </StackPanel>
                     <TextBlock Text="{DynamicResource CannotUndoMsg}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource DeleteFailedNotice}"
+                               Foreground="{DynamicResource DangerBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               IsVisible="{Binding PaymentList.HasDeleteError}" />
                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <Button Content="{DynamicResource ConfirmButton}" Command="{Binding PaymentList.ConfirmDeletePaymentCommand}" Classes="Primary" Background="{DynamicResource DangerBrush}" />
                         <Button Content="{DynamicResource CancelButton}" Command="{Binding PaymentList.CancelDeletePaymentCommand}" Classes="Action" />

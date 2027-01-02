@@ -172,10 +172,17 @@ public class PaymentFormAcrossPropertiesTests : IDisposable
 
     private static string Money(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 
-    private static string Form(MonthlyPaymentListViewModel vm) => string.Join("|",
+    // La fecha que pone el formulario es la hora actual: entre dos recorridos solo se puede comparar el día.
+    // La escrita a mano se compara entera.
+    private static string? DayUnlessTyped(DateTimeOffset? date) =>
+        date?.DateTime.ToString(date == TypedDate ? "s" : "yyyy-MM-dd");
+
+    private static string Form(MonthlyPaymentListViewModel vm) => Form(vm, vm.EditPaidDate?.DateTime.ToString("s"));
+
+    private static string Form(MonthlyPaymentListViewModel vm, string? paidDate) => string.Join("|",
         vm.IsEditing, vm.EditSelectedTenant?.Id, vm.EditYear, vm.EditMonth,
         Money(vm.EditExpectedRentAmount), Money(vm.EditExpectedExpenseAmount), Money(vm.EditPaidAmount),
-        vm.EditStatus, vm.EditPaidDate?.DateTime.ToString("s"), vm.EditNotes,
+        vm.EditStatus, paidDate, vm.EditNotes,
         Money(vm.EditPriorBalance), Money(vm.EditSuggestedPaidAmount),
         vm.RequiresExpenseReview, vm.IsExpenseReviewConfirmed,
         vm.ReferenceFullMonthExpenseAmount is decimal reference ? Money(reference) : "-",
@@ -270,11 +277,12 @@ public class PaymentFormAcrossPropertiesTests : IDisposable
         if (typeAmount) vm.EditPaidAmount = 123.45m;
         if (loaded is int property) vm.LoadPayments(property);
 
-        var trace = new List<string> { Form(vm) };
+        string Snapshot() => Form(vm, DayUnlessTyped(vm.EditPaidDate));
+        var trace = new List<string> { Snapshot() };
         void Step(Action action)
         {
             action();
-            trace.Add(Form(vm));
+            trace.Add(Snapshot());
         }
 
         Step(() => vm.EditStatus = PaymentStatus.Partial);

@@ -911,6 +911,7 @@ public class FailedSaveAndDeleteTests : IDisposable
     [InlineData("ExpensesView", "ExpenseList.HasCategoryDeleteError", "CategoryDeleteFailedNotice")]
     [InlineData("PropertiesView", "PropertyList.HasSaveError", "SaveFailedNotice")]
     [InlineData("PropertiesView", "PropertyList.HasDeleteError", "DeleteFailedNotice")]
+    [InlineData("PaymentsView", "PaymentList.HasDeleteError", "DeleteFailedNotice")]
     public void ViewShowsTheNoticeBoundToItsFlag(string view, string flag, string key)
     {
         var notice = Assert.Single(AppFile("Views", view + ".axaml").Descendants(),

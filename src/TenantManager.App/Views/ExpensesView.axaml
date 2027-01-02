@@ -256,11 +256,16 @@
                         <ToggleSwitch IsChecked="{Binding ExpenseList.NewCategoryIsChargeable}" OnContent="{DynamicResource YesLabel}" OffContent="{DynamicResource NoLabel}" />
                     </StackPanel>
 
-                    <TextBlock Text="{Binding ExpenseList.CategoryErrorMessage}" 
-                               Foreground="{DynamicResource DangerBrush}" 
-                               TextWrapping="Wrap" 
-                               FontSize="12" 
-                               IsVisible="{Binding ExpenseList.CategoryErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <StackPanel Spacing="4" IsVisible="{Binding ExpenseList.HasCategoryInUseError}">
+                        <TextBlock Text="{DynamicResource CategoryInUseNotice}"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   TextWrapping="Wrap"
+                                   FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="{DynamicResource CategoryUsageCountLabel}" Foreground="{DynamicResource DangerBrush}" FontSize="12" />
+                            <TextBlock Text="{Binding ExpenseList.CategoryUsageCount}" Foreground="{DynamicResource DangerBrush}" FontSize="12" />
+                        </StackPanel>
+                    </StackPanel>
                     <TextBlock Text="{DynamicResource SaveFailedNotice}"
                                Foreground="{DynamicResource DangerBrush}"
                                TextWrapping="Wrap"
